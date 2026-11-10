@@ -507,7 +507,13 @@ private:
 	/// +angle, the function button panel at -angle
 	float palette_panel_angle_deg = 60.0f;
 	/// additional drop of the bottom centre toggle panel relative to the side panels [m]
-	float palette_toggle_drop = -0.32f;
+	float palette_toggle_drop = -0.37f;
+	/// low-pass filtered right controller pose used while grabbing the point cloud
+	mat34 grab_filtered_pose;
+	bool grab_filter_valid = false;
+	std::chrono::steady_clock::time_point grab_filter_time;
+	/// time constant [s] of the grab smoothing, 0 disables it
+	float grab_smoothing_time = 0.08f;
 	/// how much closer to the user the bottom centre toggle panel sits than the side panels [m]
 	float palette_toggle_pull = 0.05f;
 	/// how strongly each button is tilted around its own horizontal axis to face the headset
@@ -525,6 +531,10 @@ private:
 	/// when true the two side panels stay where they are in world space; the bottom toggle
 	/// panel keeps following the user so the lock can be released again
 	bool palette_lock_side_panels = false;
+	/// when true, painting a semantic label skips points that already carry one (clear/delete still work)
+	bool protect_labeled_points = false;
+	/// shows the controller button labels and the controller guidance texts
+	bool show_tips = true;
 	/// anchor pose captured at the moment the side panels were locked
 	mat34 palette_locked_anchor;
 	/// ids and head anchor frame placement of the bottom toggle panel objects (panel 2); these
@@ -545,6 +555,18 @@ private:
 	/// apply the panel toggles and the wrist activation gate to the colour and function panels;
 	/// the bottom toggle panel is always visible
 	void refresh_palette_panel_visibility();
+	/// run a TELEPORT / CONFIG menu button (vrui::label_palette::ModeButton)
+	void handle_mode_menu_button(int mb);
+	/// switch to the next (+1) or previous (-1) interaction mode; false if an active session blocks it
+	bool step_interaction_mode(int direction);
+	/// refresh the set point HUD label and the set point display button
+	void refresh_teleport_sp_label();
+	/// move the user to the selected set point (TELEPORT)
+	void teleport_to_selected_set_point();
+	/// fit the point cloud onto the table and step in front of it (TELEPORT)
+	void reset_to_table_view();
+	/// apply the last measured l0 spacing to the renderer (CONFIG)
+	void apply_measured_spacing();
 	/// cache of resolved button icon paths, keyed by the file name inside buttons_images/
 	std::map<std::string, std::string> button_icon_paths;
 	/// click feedback: until what time a button icon should stay darkened
@@ -777,12 +799,13 @@ private:
 	std::vector<rgba> PALETTE_COLOR_MAPPING; //palette element colors, includes label colors beginning at offset 1 
 	vrui::label_palette palette;
 	bool palette_pose_gate_enabled = true;
-	float palette_yaw_lower_limit_deg = -90.0f;
-	float palette_yaw_upper_limit_deg = 45.0f;
-	float palette_pitch_lower_limit_deg = -30.0f;
-	float palette_pitch_upper_limit_deg = 60.0f;
-	float palette_roll_lower_limit_deg = -90.0f;
-	float palette_roll_upper_limit_deg = 45.0f;
+	// only an almost upside-down hand (tilt beyond +-150 deg) hides the palette; heading is ignored
+	float palette_yaw_lower_limit_deg = -150.0f;
+	float palette_yaw_upper_limit_deg = 150.0f;
+	float palette_pitch_lower_limit_deg = -150.0f;
+	float palette_pitch_upper_limit_deg = 150.0f;
+	float palette_roll_lower_limit_deg = -180.0f;
+	float palette_roll_upper_limit_deg = 180.0f;
 	vrui::point_cloud_palette rgbd_input_palette;
 	/// handle for sphere element used to toggle rgbd_input_palette_delete_mode in the point cloud palette
 	int rgbd_input_palette_delete_id;
@@ -838,6 +861,7 @@ private:
 	vec3 cp_hit_point;                            ///< last raycast hit position (world space)
 	bool cp_hit_valid = false;                    ///< true if ray currently hits point cloud
 	float cp_hit_t = 0.f;                         ///< ray parameter at hit
+	int cp_hover_index = -1;                      ///< point under the held ray, previewed as a tentative CP (-1 = none)
 	// live preview
 	std::vector<GLint> cp_preview_labels;         ///< Dijkstra result preview (per-point, -1 = no label)
 	void cp_update_preview();                     ///< recompute preview after CP add/delete

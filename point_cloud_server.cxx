@@ -74,6 +74,7 @@ namespace {
 		prog.set_uniform(ctx, "constraint_box_rotation", constraint.label_constraint_box.rotation);
 		prog.set_uniform(ctx, "label_constraint_bits", constraint.label_constraint_bits);
 		prog.set_uniform(ctx, "label_constraint_solid_inverted", constraint.label_constraint_solid_inverted);
+		prog.set_uniform(ctx, "protect_labeled", constraint.protect_labeled);
 	}
 }
 

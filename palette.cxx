@@ -55,6 +55,8 @@ namespace vrui {
 		palette_object_button_textures.emplace_back("uint8[R,G,B,A]");
 		palette_object_button_texture_needs_upload.emplace_back(false);
 		palette_object_icon_tints.emplace_back(1.0f, 1.0f, 1.0f, 1.0f);
+		palette_object_scales.push_back(cgv::vec2(1.0f));
+		palette_object_pickable.push_back(true);
 		palette_text_label_ids.push_back(-1);
 		switch (pog) {
 		case POG_TOP_TOOLBAR:
@@ -124,7 +126,7 @@ namespace vrui {
 		dist = std::numeric_limits<float>::max();
 		for (int i = 0; i < palette_object_positions.size(); i++) {
 			// a hidden object (or one on a hidden panel) must not be pickable
-			if (!object_is_visible(i))
+			if (!object_is_visible(i) || !palette_object_pickable[i])
 				continue;
 			vec3 object_position = palette_pose * palette_object_positions[i].lift();
 			float cur_dist = (object_position - picking_position_rhand).length();
@@ -277,6 +279,25 @@ namespace vrui {
 			return;
 		palette_object_button_image_files[id] = file_name;
 		palette_object_button_texture_needs_upload[id] = true;
+	}
+
+	void palette::set_object_scale(int id, float scale)
+	{
+		set_object_scale(id, scale, scale);
+	}
+
+	void palette::set_object_scale(int id, float scale_x, float scale_z)
+	{
+		if (!object_id_is_valid(id))
+			return;
+		palette_object_scales[id] = cgv::vec2(scale_x, scale_z);
+		set_palette_changed();
+	}
+
+	void palette::set_object_pickable(int id, bool pickable)
+	{
+		if (object_id_is_valid(id))
+			palette_object_pickable[id] = pickable;
 	}
 
 	void palette::set_object_icon_tint(int id, const cgv::rgba& tint)
@@ -604,6 +625,10 @@ namespace vrui {
 				// horizontal tray; the per object rotation stands them up on the floating panels.
 				palette_box_plane_renderer.set_rotation_array(ctx, palette_object_rotations);
 				palette_box_plane_renderer.set_color_array(ctx, palette_object_colors);
+				std::vector<vec3> extents(palette_object_scales.size());
+				for (size_t oi = 0; oi < extents.size(); ++oi)
+					extents[oi] = vec3(0.04f * palette_object_scales[oi][0], 0.01f, 0.04f * palette_object_scales[oi][1]);
+				palette_box_plane_renderer.set_extent_array(ctx, extents);
 				palette_box_plane_renderer.set_indices(ctx, box_plane_indices);
 			}
 		}
@@ -686,7 +711,8 @@ namespace vrui {
 			icon_draw_list.push_back({ tex_ptr,
 				palette_object_positions[i] + offset,
 				palette_object_rotations[i] * icon_rotation,
-				i < (int)palette_object_icon_tints.size() ? palette_object_icon_tints[i] : cgv::rgba(1.0f, 1.0f, 1.0f, 1.0f) });
+				i < (int)palette_object_icon_tints.size() ? palette_object_icon_tints[i] : cgv::rgba(1.0f, 1.0f, 1.0f, 1.0f),
+				palette_object_scales[i] });
 		}
 
 		if (!icon_draw_list.empty()) {
@@ -709,12 +735,24 @@ namespace vrui {
 				icon_batch_positions.clear();
 				icon_batch_rotations.clear();
 				icon_batch_colors.clear();
+				icon_batch_extents.clear();
 				for (size_t k = begin; k < end; ++k) {
 					icon_batch_positions.push_back(icon_draw_list[k].position);
 					icon_batch_rotations.push_back(icon_draw_list[k].rotation);
 					icon_batch_colors.push_back(icon_draw_list[k].tint);
+					const cgv::vec2& s = icon_draw_list[k].scale;
+					cgv::math::fvec<float, 2> extent(icon_extent[0] * s[0], icon_extent[1] * s[1]);
+					// non square slots: fit the image into the slot without distorting it
+					const cgv::render::texture* t = icon_draw_list[k].tex;
+					if (s[0] != s[1] && t->get_width() > 0 && t->get_height() > 0) {
+						const float image_aspect = (float)t->get_width() / (float)t->get_height();
+						if (extent[0] / extent[1] > image_aspect)
+							extent[0] = extent[1] * image_aspect;
+						else
+							extent[1] = extent[0] / image_aspect;
+					}
+					icon_batch_extents.push_back(extent);
 				}
-				icon_batch_extents.assign(count, icon_extent);
 				icon_batch_texcoords.assign(count, icon_texcoord);
 
 				cgv::render::texture* tex_ptr = icon_draw_list[begin].tex;

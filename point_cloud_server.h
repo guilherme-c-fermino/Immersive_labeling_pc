@@ -89,6 +89,8 @@ namespace pct {
 		box_uniform label_constraint_box;
 		GLint label_constraint_bits;
 		GLboolean label_constraint_solid_inverted;
+		/// REPLACE operations with a semantic label skip points that already carry one
+		bool protect_labeled = false;
 	};
 
 	/*	
@@ -191,6 +193,7 @@ namespace pct {
 		inline point_interaction_settings& ref_interaction_settings() {
 			return interaction_settings;
 		}
+		inline void set_protect_labeled_points(bool protect) { active_constraint.protect_labeled = protect; }
 		/// computes a model matrix
 		mat4 get_point_cloud_model_transform();
 		

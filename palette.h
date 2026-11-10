@@ -64,8 +64,8 @@ namespace vrui {
 		std::vector<bool> palette_object_visibility;
 		/// panel each object belongs to; panels can be shown/hidden as a whole
 		std::vector<int> palette_object_panel;
-		static constexpr int max_panels = 4;
-		bool palette_panel_visible[max_panels] = { true, true, true, true };
+		static constexpr int max_panels = 8;
+		bool palette_panel_visible[max_panels] = { true, true, true, true, true, true, true, true };
 		std::vector<cgv::vec3> palette_object_positions;
 		/// extra rotation per object, applied on top of the shape specific base orientation.
 		/// lets objects be arranged on panels that are turned relative to the palette pose.
@@ -78,6 +78,9 @@ namespace vrui {
 		std::vector<cgv::render::texture> palette_object_button_textures;
 		std::vector<bool> palette_object_button_texture_needs_upload;
 		std::vector<cgv::rgba> palette_object_icon_tints;
+		/// size factor of box plane buttons and their icons along the local x and z axes
+		std::vector<cgv::vec2> palette_object_scales;
+		std::vector<bool> palette_object_pickable;
 		std::vector<int> palette_text_label_ids; //map containing text label ids for text attached to palette objects, -1 means no label is assigned
 		vr_labels palette_text_labels;
 		// How the text labels of palette objects are anchored. This has to match the pose handed
@@ -133,6 +136,7 @@ namespace vrui {
 			cgv::vec3 position;
 			cgv::quat rotation;
 			cgv::rgba tint;
+			cgv::vec2 scale;
 		};
 		std::vector<icon_draw_entry> icon_draw_list;
 		std::vector<cgv::vec3> icon_batch_positions;
@@ -290,6 +294,12 @@ namespace vrui {
 		void set_object_button_image_file(int id, const std::string& file_name);
 		/// tint multiplier for one button icon (1,1,1,1 keeps the original icon colors)
 		void set_object_icon_tint(int id, const cgv::rgba& tint);
+		/// size factor of a box plane button and its icon (1 = default size)
+		void set_object_scale(int id, float scale);
+		/// non uniform size factor (width along x, height along z); the icon keeps its image aspect ratio inside
+		void set_object_scale(int id, float scale_x, float scale_z);
+		/// a non pickable object is display only and never triggers the palette function
+		void set_object_pickable(int id, bool pickable);
 
 		void init_text_labels(cgv::render::context& ctx, vr_view_interactor* vr_view_ptr);
 

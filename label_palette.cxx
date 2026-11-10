@@ -3,6 +3,7 @@
 namespace vrui {
 	label_palette::label_palette()
 	{
+		mode_button_ids.fill(-1);
 	}
 
 	void label_palette::build(const std::vector<cgv::rgba>& PALETTE_COLOR_MAPPING, int width, int height, const PaletteObject shape)
@@ -95,6 +96,73 @@ namespace vrui {
 		toggle_ids[3] = this->add_object(shape,
 			cgv::vec3((first_placeholder_x + 1) * step_width, 0.1, 0 * step_width),
 			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
+		// Pos 17-18: previous / next interaction mode, flanking the hand/floating button
+		toggle_ids[4] = this->add_object(shape,
+			cgv::vec3(first_placeholder_x * step_width, 0.1, 0 * step_width),
+			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
+		toggle_ids[5] = this->add_object(shape,
+			cgv::vec3((first_placeholder_x + 2) * step_width, 0.1, 0 * step_width),
+			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
+		// Pos 19, top right corner: allow / forbid painting over already labeled points
+		toggle_ids[6] = this->add_object(shape,
+			cgv::vec3((first_placeholder_x + 2) * step_width, 0.1, -1 * step_width),
+			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
+		// Pos 20, top row between the mode image and the overpaint toggle: show/hide controller tips
+		toggle_ids[7] = this->add_object(shape,
+			cgv::vec3((first_placeholder_x + 1) * step_width, 0.1, -1 * step_width),
+			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
+		set_object_scale(toggle_ids[7], 0.75f);
+		// top left corner of the central menu: display only, shows the active interaction mode
+		mode_indicator_id = this->add_object(shape,
+			cgv::vec3(first_placeholder_x * step_width, 0.1, -1 * step_width), placeholder_color);
+		set_object_scale(mode_indicator_id, 1.25f);
+		set_object_pickable(mode_indicator_id, false);
+
+		// display only equation of the control point mode, in the slot of the brush shape toolbar
+		// (unused in that mode) and as wide as the whole toolbar
+		cp_equation_id = this->add_object(shape,
+			cgv::vec3(0.0, 0.1, -6 * step_width - 0.013), placeholder_color);
+		set_object_scale(cp_equation_id, 11.0f, 2.0f);
+		set_object_pickable(cp_equation_id, false);
+		set_object_visibility(cp_equation_id, false);
+
+		// Mode menus of TELEPORT and CONFIG. They share the tray coordinates of the labeling
+		// panels (left: centred where the colour grid is, right: the function button columns)
+		// and are shown/hidden per interaction mode through their own panels.
+		{
+			auto add_mode_button = [&](int b, double x, double z, const char* text) {
+				int id = this->add_object(shape, cgv::vec3(x * step_width, 0.1, z * step_width),
+					placeholder_color);
+				set_label_text(id, text);
+				mode_button_ids[b] = id;
+			};
+			const double fx = first_placeholder_x;
+
+			// TELEPORT, left controller shortcuts
+			// Rows use the lowest tray rows (-1 is the bottom row of the labeling panels).
+			add_mode_button(MB_TP_INSTANT,    -0.5, -3, "INSTANT");  // state pair with SET PT
+			add_mode_button(MB_TP_SET_POINT,   0.5, -3, "SET PT");
+			add_mode_button(MB_TP_NEXT_SP,    -0.5, -2, "+SP");
+			add_mode_button(MB_TP_GOTO_SP,     0.0, -2, "0/0");      // label shows the selected set point
+			add_mode_button(MB_TP_PREV_SP,     0.5, -2, "-SP");
+			add_mode_button(MB_TP_CLEAR_SP,    0.0, -1, "CLR SP");
+
+			// TELEPORT, right controller shortcuts
+			add_mode_button(MB_TP_BG_UP,    fx,       -2, "+BG");
+			add_mode_button(MB_TP_BG_DOWN,  fx + 1,   -2, "-BG");
+			add_mode_button(MB_TP_TABLE,    fx + 0.5, -1, "TABLE");
+
+			// CONFIG, left controller shortcuts
+			add_mode_button(MB_CFG_SIZE_UP,   -0.5, -1, "+PT");
+			add_mode_button(MB_CFG_SIZE_DOWN,  0.5, -1, "-PT");
+
+			// CONFIG, right controller shortcuts
+			add_mode_button(MB_CFG_VALUE_UP,   fx,       -3, "+CLOD"); // relabelled +RAD/-RAD with the probe
+			add_mode_button(MB_CFG_VALUE_DOWN, fx + 1,   -3, "-CLOD");
+			add_mode_button(MB_CFG_CLOD_TOOL,  fx,       -2, "CLOD");  // state pair with PROBE
+			add_mode_button(MB_CFG_PROBE_TOOL, fx + 1,   -2, "PROBE");
+			add_mode_button(MB_CFG_APPLY,      fx + 0.5, -1, "APPLY");
+		}
 
 		set_top_toolbar_visibility(true);
 

@@ -26,15 +26,60 @@ namespace vrui {
 		/// position_in_group of the panel toggle buttons inside POG_LEFT_TOOLBAR
 		static constexpr int first_toggle_position = 13;
 		/// number of buttons on the bottom toggle panel
-		static constexpr int num_toggles = 4;
+		static constexpr int num_toggles = 8;
 		/// returns the global palette id of panel toggle button \p i
-		/// (0 = left panel, 1 = lock side panels, 2 = right panel, 3 = hand/floating mode)
+		/// (0 = left panel, 1 = lock side panels, 2 = right panel, 3 = hand/floating mode,
+		/// 4 = previous interaction mode, 5 = next interaction mode, 6 = protect labeled points,
+		/// 7 = show/hide controller tips)
 		int get_toggle_id(int i) const { return (i >= 0 && i < num_toggles) ? toggle_ids[i] : -1; }
+		/// global palette id of the display only interaction mode image of the central menu
+		int get_mode_indicator_id() const { return mode_indicator_id; }
+		/// global palette id of the display only equation image of the control point mode
+		int get_cp_equation_id() const { return cp_equation_id; }
+
+		/// function buttons of the TELEPORT and CONFIG modes. Left panel buttons mirror the left
+		/// controller shortcuts, right panel buttons the right controller shortcuts.
+		enum ModeButton {
+			// TELEPORT, left panel
+			MB_TP_INSTANT, MB_TP_SET_POINT, MB_TP_NEXT_SP, MB_TP_GOTO_SP, MB_TP_PREV_SP, MB_TP_CLEAR_SP,
+			// TELEPORT, right panel
+			MB_TP_BG_UP, MB_TP_BG_DOWN, MB_TP_TABLE,
+			// CONFIG, left panel
+			MB_CFG_SIZE_UP, MB_CFG_SIZE_DOWN,
+			// CONFIG, right panel
+			MB_CFG_VALUE_UP, MB_CFG_VALUE_DOWN, MB_CFG_CLOD_TOOL, MB_CFG_PROBE_TOOL,
+			MB_CFG_APPLY,
+			MB_NUM
+		};
+		/// panels of the mode menus (0: colours, 1: labeling functions, 2: bottom main menu)
+		static constexpr int panel_teleport_left = 3;
+		static constexpr int panel_teleport_right = 4;
+		static constexpr int panel_config_left = 5;
+		static constexpr int panel_config_right = 6;
+		/// returns the global palette id of mode button \p b, or -1 if invalid
+		int get_mode_button_id(int b) const { return (b >= 0 && b < MB_NUM) ? mode_button_ids[b] : -1; }
+		/// returns the mode button a global palette id belongs to, or -1
+		int mode_button_of(int id) const {
+			for (int b = 0; b < MB_NUM; ++b)
+				if (mode_button_ids[b] == id)
+					return b;
+			return -1;
+		}
+		/// panel mode button \p b is placed on
+		static int mode_button_panel(int b) {
+			if (b <= MB_TP_CLEAR_SP) return panel_teleport_left;
+			if (b <= MB_TP_TABLE) return panel_teleport_right;
+			if (b <= MB_CFG_SIZE_DOWN) return panel_config_left;
+			return panel_config_right;
+		}
 
 	private:
 		int instance_display_button_id = -1;
+		int mode_indicator_id = -1;
+		int cp_equation_id = -1;
 		std::array<int, 13> shortcut_ids{{-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}};
-		std::array<int, 4> toggle_ids{{-1,-1,-1,-1}};
+		std::array<int, num_toggles> toggle_ids{{-1,-1,-1,-1,-1,-1,-1,-1}};
+		std::array<int, MB_NUM> mode_button_ids;
 	};
 
 }

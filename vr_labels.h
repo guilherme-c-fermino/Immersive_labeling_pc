@@ -4,6 +4,10 @@
 #include <cgv_gl/rectangle_renderer.h>
 #include <cgv/render/texture.h>
 #include <cgv/render/frame_buffer.h>
+#include <cgv/math/pose.h>
+#include <chrono>
+#include <cmath>
+#include <algorithm>
 
 /// different text label alignments
 enum LabelAlignment
@@ -164,5 +168,34 @@ private:
 	mat34 pose[NUM_COORDINATE_SYSTEMS];
 	bool valid[NUM_COORDINATE_SYSTEMS]; //
 	bool custom_coord_system_valid = false; //true once set_custom_coordinate_system() was called
-
+	// low-pass filter of the controller frames so labels riding on a shaky hand stay readable
+	bool smoothed_valid[NUM_COORDINATE_SYSTEMS] = {};
+	mat34 smoothed_pose[NUM_COORDINATE_SYSTEMS];
+	std::chrono::steady_clock::time_point smoothed_time[NUM_COORDINATE_SYSTEMS];
+public:
+	/// time constant [s] of the controller label smoothing, 0 disables it
+	float controller_smoothing_time = 0.12f;
 };
+
+/// blend two poses, t = 0 gives \p from, t = 1 gives \p to (normalized quaternion lerp)
+inline cgv::mat34 blend_poses(const cgv::mat34& from, const cgv::mat34& to, float t)
+{
+	cgv::quat q0(cgv::math::pose_orientation(from));
+	cgv::quat q1(cgv::math::pose_orientation(to));
+	const float d = q0.w() * q1.w() + q0.x() * q1.x() + q0.y() * q1.y() + q0.z() * q1.z();
+	const float s = (d < 0.f) ? -t : t;
+	cgv::quat q(
+		(1.f - t) * q0.w() + s * q1.w(), (1.f - t) * q0.x() + s * q1.x(),
+		(1.f - t) * q0.y() + s * q1.y(), (1.f - t) * q0.z() + s * q1.z());
+	const float len = std::sqrt(q.w() * q.w() + q.x() * q.x() + q.y() * q.y() + q.z() * q.z());
+	if (len > 1e-6f)
+		q = cgv::quat(q.w() / len, q.x() / len, q.y() / len, q.z() / len);
+	const cgv::vec3 p = (1.f - t) * cgv::math::pose_position(from) + t * cgv::math::pose_position(to);
+	return cgv::math::pose_construct(q.get_matrix(), p);
+}
+
+/// blend factor of an exponential low-pass filter with time constant \p tau after \p dt seconds
+inline float smoothing_alpha(float dt, float tau)
+{
+	return (tau > 1e-4f) ? 1.f - std::exp(-std::max(dt, 0.f) / tau) : 1.f;
+}

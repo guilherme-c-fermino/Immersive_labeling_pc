@@ -90,6 +90,25 @@ void vr_labels::update_coordinate_systems()
 		pose[CS_RIGHT_CONTROLLER] = reinterpret_cast<const mat34&>(vr_view_ptr->get_current_vr_state()->controller[1].pose[0]);
 	// CS_CUSTOM is owned by the application, only its validity is tracked here
 	valid[CS_CUSTOM] = custom_coord_system_valid;
+
+	// damp hand tremor for labels attached to the controllers
+	const auto now = std::chrono::steady_clock::now();
+	for (int cs : { (int)CS_LEFT_CONTROLLER, (int)CS_RIGHT_CONTROLLER }) {
+		if (!valid[cs] || controller_smoothing_time <= 0.f) {
+			smoothed_valid[cs] = false;
+			continue;
+		}
+		if (!smoothed_valid[cs]) {
+			smoothed_valid[cs] = true;
+			smoothed_time[cs] = now;
+			smoothed_pose[cs] = pose[cs];
+			continue;
+		}
+		const float dt = std::chrono::duration<float>(now - smoothed_time[cs]).count();
+		smoothed_time[cs] = now;
+		smoothed_pose[cs] = blend_poses(smoothed_pose[cs], pose[cs], smoothing_alpha(std::min(dt, 0.25f), controller_smoothing_time));
+		pose[cs] = smoothed_pose[cs];
+	}
 }
 
 void vr_labels::init(cgv::render::context& ctx)

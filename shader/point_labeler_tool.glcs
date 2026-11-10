@@ -49,6 +49,8 @@ uniform vec4 constraint_box_rotation;
 
 uniform int label_constraint_bits = 0;
 uniform bool label_constraint_solid_inverted = false;
+// keep points that already carry a semantic label when a semantic label is painted over them
+uniform bool protect_labeled = false;
 
 #define OPERATION_REPLACE 0
 #define OPERATION_OR 1
@@ -94,7 +96,10 @@ void main() {
 		int old_label = get_label(point_id);
 		// volume labels can be used for implementing constraints by setting a bit inside the labels group section which is also present in exclude_point_groups
 		int effective_label = old_label | additional_label_bits;
-		if (label_is_in_group_selection(effective_label, point_groups, exclude_point_groups)){
+		// clear/delete (label part 0) still work as erasers on protected points
+		bool keep_existing = protect_labeled && operation == OPERATION_REPLACE
+			&& (old_label >> 16) != 0 && (point_label >> 16) != 0;
+		if (!keep_existing && label_is_in_group_selection(effective_label, point_groups, exclude_point_groups)){
 			
 			switch(operation) {
 			case OPERATION_REPLACE:
