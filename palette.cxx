@@ -156,6 +156,50 @@ namespace vrui {
 		return nearest_palette_idx;
 	}
 
+	palette::hover_result palette::hover_test(const cgv::vec3& pnt, const cgv::mat34& palette_pose, float front, float behind, float margin, float tolerance) const
+	{
+		// the cursor floats just in front of the icons (icons sit at +0.008 along the button normal)
+		static constexpr float cursor_surface_offset = 0.012f;
+		hover_result result;
+		const vec3 d = pnt - vec3(palette_pose.col(3));
+		const vec3 local(dot(vec3(palette_pose.col(0)), d), dot(vec3(palette_pose.col(1)), d), dot(vec3(palette_pose.col(2)), d));
+		float best_depth = std::numeric_limits<float>::max();
+		const int n = (int)std::min({ palette_object_positions.size(), palette_object_rotations.size(),
+			palette_object_scales.size(), palette_object_pickable.size() });
+		for (int i = 0; i < n; ++i) {
+			if (!object_is_visible(i))
+				continue;
+			vec3 l = local - palette_object_positions[i];
+			palette_object_rotations[i].inverse_rotate(l);
+			const float h = l.y();
+			if (h > front || h < -behind)
+				continue;
+			const float hx = 0.02f * palette_object_scales[i][0];
+			const float hz = 0.02f * palette_object_scales[i][1];
+			if (std::abs(l.x()) > hx + margin || std::abs(l.z()) > hz + margin)
+				continue;
+			const float depth = std::abs(h);
+			const bool on_button = palette_object_pickable[i] &&
+				std::abs(l.x()) <= hx + tolerance && std::abs(l.z()) <= hz + tolerance;
+			// a hit button always wins over plain tablet surface, otherwise the closest plane wins
+			const bool take = on_button
+				? (result.object < 0 || depth < best_depth)
+				: (result.object < 0 && depth < best_depth);
+			if (!take)
+				continue;
+			best_depth = depth;
+			result.on_tablet = true;
+			result.object = on_button ? i : -1;
+			vec3 c(l.x(), cursor_surface_offset, l.z());
+			palette_object_rotations[i].rotate(c);
+			result.cursor = palette_object_positions[i] + c;
+			vec3 nrm(0.f, 1.f, 0.f);
+			palette_object_rotations[i].rotate(nrm);
+			result.normal = nrm;
+		}
+		return result;
+	}
+
 	void palette::trigger_function(int id)
 	{
 		if (object_id_is_valid(id)) {

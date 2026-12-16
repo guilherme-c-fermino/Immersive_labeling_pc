@@ -211,6 +211,21 @@ namespace vrui {
 
 		int trigger_object(const cgv::vec3& pnt, const cgv::mat34& palette_pose, float& dist, bool only_once_between_objects = true);
 
+		/// result of hover_test(); cursor and normal are given in the palettes local frame
+		struct hover_result {
+			bool on_tablet = false;
+			int object = -1;
+			cgv::vec3 cursor = cgv::vec3(0.f);
+			cgv::vec3 normal = cgv::vec3(0.f, 1.f, 0.f);
+		};
+		/** project \p pnt onto the visible panels like a touch pointer
+		*	@param front : max distance in front of a button plane that still counts as on the tablet
+		*	@param behind : max distance behind a button plane (tip poked through)
+		*	@param margin : border around each button that still counts as tablet surface
+		*	@param tolerance : border around each button that still counts as hitting it
+		*	@returns on_tablet if the point is in the hover zone, object = pickable button under it or -1 */
+		hover_result hover_test(const cgv::vec3& pnt, const cgv::mat34& palette_pose, float front, float behind, float margin, float tolerance) const;
+
 		/** set / changes text of the textlable linked to the object refered by \p obj_ix
 		*	@param obj_ix : object id
 		*	@param txt : text to put on the label

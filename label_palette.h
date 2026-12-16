@@ -26,14 +26,24 @@ namespace vrui {
 		/// position_in_group of the panel toggle buttons inside POG_LEFT_TOOLBAR
 		static constexpr int first_toggle_position = 13;
 		/// number of buttons on the bottom toggle panel
-		static constexpr int num_toggles = 8;
+		static constexpr int num_toggles = 6;
 		/// returns the global palette id of panel toggle button \p i
 		/// (0 = left panel, 1 = lock side panels, 2 = right panel, 3 = hand/floating mode,
-		/// 4 = previous interaction mode, 5 = next interaction mode, 6 = protect labeled points,
-		/// 7 = show/hide controller tips)
+		/// 4 = protect labeled points, 5 = show/hide controller tips)
 		int get_toggle_id(int i) const { return (i >= 0 && i < num_toggles) ? toggle_ids[i] : -1; }
 		/// global palette id of the display only interaction mode image of the central menu
 		int get_mode_indicator_id() const { return mode_indicator_id; }
+		/// number of entries of the interaction mode dropup (one per interaction mode)
+		static constexpr int num_mode_options = 5;
+		/// global palette id of dropup entry \p i (the entry of interaction mode i), or -1
+		int get_mode_option_id(int i) const { return (i >= 0 && i < num_mode_options) ? mode_option_ids[i] : -1; }
+		/// returns the interaction mode a dropup entry id belongs to, or -1
+		int mode_option_of(int id) const {
+			for (int i = 0; i < num_mode_options; ++i)
+				if (mode_option_ids[i] == id)
+					return i;
+			return -1;
+		}
 		/// global palette id of the display only equation image of the control point mode
 		int get_cp_equation_id() const { return cp_equation_id; }
 
@@ -78,8 +88,9 @@ namespace vrui {
 		int mode_indicator_id = -1;
 		int cp_equation_id = -1;
 		std::array<int, 13> shortcut_ids{{-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}};
-		std::array<int, num_toggles> toggle_ids{{-1,-1,-1,-1,-1,-1,-1,-1}};
+		std::array<int, num_toggles> toggle_ids{{-1,-1,-1,-1,-1,-1}};
 		std::array<int, MB_NUM> mode_button_ids;
+		std::array<int, num_mode_options> mode_option_ids{{-1,-1,-1,-1,-1}};
 	};
 
 }

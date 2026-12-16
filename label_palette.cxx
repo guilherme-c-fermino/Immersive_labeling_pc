@@ -96,27 +96,30 @@ namespace vrui {
 		toggle_ids[3] = this->add_object(shape,
 			cgv::vec3((first_placeholder_x + 1) * step_width, 0.1, 0 * step_width),
 			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
-		// Pos 17-18: previous / next interaction mode, flanking the hand/floating button
+		// Pos 17: top row left of the hand/floating button, shows the active interaction mode
+		// (clicking it opens the mode dropup)
+		// raised by the half size difference to its 1.25 scale so its lower edge lines up with the row
+		mode_indicator_id = this->add_object(shape,
+			cgv::vec3(first_placeholder_x * step_width, 0.1, -0.015), placeholder_color);
+		set_object_scale(mode_indicator_id, 1.25f);
+
+		// dropup entries stacked above the indicator, hidden until the dropup is opened
+		for (int k = 0; k < num_mode_options; ++k) {
+			mode_option_ids[k] = this->add_object(shape,
+				cgv::vec3(first_placeholder_x * step_width, 0.1, -(1 + k) * step_width), placeholder_color);
+			set_object_scale(mode_option_ids[k], 1.25f);
+			set_object_visibility(mode_option_ids[k], false);
+		}
+
+		// Pos 18, top row right of the hand/floating button: allow / forbid painting over labeled points
 		toggle_ids[4] = this->add_object(shape,
-			cgv::vec3(first_placeholder_x * step_width, 0.1, 0 * step_width),
-			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
-		toggle_ids[5] = this->add_object(shape,
 			cgv::vec3((first_placeholder_x + 2) * step_width, 0.1, 0 * step_width),
 			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
-		// Pos 19, top right corner: allow / forbid painting over already labeled points
-		toggle_ids[6] = this->add_object(shape,
-			cgv::vec3((first_placeholder_x + 2) * step_width, 0.1, -1 * step_width),
-			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
-		// Pos 20, top row between the mode image and the overpaint toggle: show/hide controller tips
-		toggle_ids[7] = this->add_object(shape,
+		// Pos 19, top row between the mode image and the overpaint toggle: show/hide controller tips
+		toggle_ids[5] = this->add_object(shape,
 			cgv::vec3((first_placeholder_x + 1) * step_width, 0.1, -1 * step_width),
 			placeholder_color, PaletteObjectGroup::POG_LEFT_TOOLBAR);
-		set_object_scale(toggle_ids[7], 0.75f);
-		// top left corner of the central menu: display only, shows the active interaction mode
-		mode_indicator_id = this->add_object(shape,
-			cgv::vec3(first_placeholder_x * step_width, 0.1, -1 * step_width), placeholder_color);
-		set_object_scale(mode_indicator_id, 1.25f);
-		set_object_pickable(mode_indicator_id, false);
+		set_object_scale(toggle_ids[5], 0.75f);
 
 		// display only equation of the control point mode, in the slot of the brush shape toolbar
 		// (unused in that mode) and as wide as the whole toolbar

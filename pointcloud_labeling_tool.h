@@ -514,8 +514,68 @@ private:
 	std::chrono::steady_clock::time_point grab_filter_time;
 	/// time constant [s] of the grab smoothing, 0 disables it
 	float grab_smoothing_time = 0.08f;
+	/// grip state per controller: one grip grabs the cloud, both grips scale it by the hand distance
+	bool grab_held[2] = { false, false };
+	/// controller the grab filter currently follows, -1 if none
+	int grab_filter_hand = -1;
+	float two_hand_last_distance = 0.f;
+	bool two_hand_scaling_valid = false;
+
+	// ---- tablet pointer: the right pointer tip acts as cursor on the palette panels ----
+	/// the tip takes the tablet focus when it is closer than this in front of a visible button plane [m]
+	float tablet_hover_distance = 0.08f;
+	/// the focus is kept until the tip is farther than this (hysteresis against flicker) [m]
+	float tablet_hover_exit_distance = 0.12f;
+	/// tolerated depth behind a button plane, e.g. when the tip pokes through the panel [m]
+	float tablet_behind_distance = 0.05f;
+	/// border around every button that still counts as tablet surface [m]; buttons are 0.04 wide
+	/// on a 0.10 grid, so 0.035 closes the gaps and adds a small rim around each panel
+	float tablet_margin = 0.035f;
+	/// extra border around a button that still counts as hitting it [m]
+	float tablet_button_tolerance = 0.0f;
+	/// radius of the black cursor disc [m]
+	float tablet_cursor_radius = 0.004f;
+	/// hold to repeat: delay before the first repeat and interval between repeats [s]
+	float tablet_repeat_delay = 0.40f;
+	float tablet_repeat_interval = 0.08f;
+	bool tablet_focus = false;
+	/// the trigger was pressed on the tablet; cursor and button stay locked until release
+	bool tablet_captured = false;
+	/// set by a palette action that had no effect (blocked or at its limit), plays the error sound
+	bool palette_click_rejected = false;
+	/// the right trigger is held for the active tool; the tablet cannot take focus meanwhile
+	bool right_trigger_tool_active = false;
+	int tablet_hover_object = -1;
+	int tablet_pressed_object = -1;
+	/// cursor position and panel normal in the palette frame
+	vec3 tablet_cursor_local = vec3(0.f);
+	vec3 tablet_normal_local = vec3(0.f, 1.f, 0.f);
+	std::chrono::steady_clock::time_point tablet_press_time, tablet_last_repeat_time;
+	cgv::render::cone_render_style tablet_cursor_style;
+	bool tablet_blocks_tool() const { return tablet_focus || tablet_captured; }
+	void update_tablet_pointer();
+	void update_tablet_hold_repeat();
+	void tablet_press();
+	void tablet_release();
+	/// 0 = no repeat, 1 = plain repeat, 2 = accelerating repeat while held
+	int tablet_repeat_mode(int id);
+	/// MCI aliases of opened sound files, an empty alias marks a file that failed to open
+	std::map<std::string, std::string> sound_aliases;
+	const std::string& sound_alias(const std::string& file_name);
+	/// play a file from sound_effects/ asynchronously
+	void play_sound(const std::string& file_name);
 	/// how much closer to the user the bottom centre toggle panel sits than the side panels [m]
 	float palette_toggle_pull = 0.05f;
+	/// vertical spacing of the bottom centre menu rows relative to the other panels (the bottom row
+	/// stays where it is, the rows above move down); smaller values give more room above the menu
+	float palette_toggle_row_scale = 0.6f;
+	/// horizontal spacing of the bottom centre menu buttons relative to the other panels
+	float palette_toggle_col_scale = 0.6f;
+	/// the interaction mode dropup above the mode image is open
+	bool mode_dropdown_open = false;
+	void set_mode_dropdown_open(bool open);
+	/// switch to an interaction mode directly; false if an active session blocks it
+	bool select_interaction_mode(int mode);
 	/// how strongly each button is tilted around its own horizontal axis to face the headset
 	/// centre; 1 aims exactly at the anchor, 0 keeps every panel perfectly vertical
 	float palette_button_tilt = 1.0f;
