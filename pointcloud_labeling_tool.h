@@ -183,7 +183,13 @@ public:
 	/// create several modes for easy picking
 	void render_candidate_modes(cgv::render::context& ctx);
 	/// helper functions for gui rendering 
-	void render_a_handhold_arrow(cgv::render::context& ctx, rgb c, float r);
+	void render_a_handhold_arrow(cgv::render::context& ctx, rgb c, float r, unsigned hand = 1);
+	/// make hand the tool hand: point_selection_hand, curr_offset_rhand and the *_rhand shape poses follow it
+	void set_tool_hand(unsigned hand);
+	/// move the tracking origin one step along the pointing direction of the given controller
+	void move_tracking_origin(int hand, int direction);
+	/// both hands carry the labeling tools; TELEPORT and CONFIG stay on the right hand
+	bool hand_carries_tool(int hand) const;
 	/// creates a palette for label picking
 	void build_palette();
 	/// draw a sphere on the right hand
@@ -538,25 +544,27 @@ private:
 	/// hold to repeat: delay before the first repeat and interval between repeats [s]
 	float tablet_repeat_delay = 0.40f;
 	float tablet_repeat_interval = 0.08f;
-	bool tablet_focus = false;
-	/// the trigger was pressed on the tablet; cursor and button stay locked until release
-	bool tablet_captured = false;
+	bool tablet_focus[2] = { false, false };
+	/// the trigger was pressed on the tablet; cursor and button stay locked until release (per hand)
+	bool tablet_captured[2] = { false, false };
 	/// set by a palette action that had no effect (blocked or at its limit), plays the error sound
 	bool palette_click_rejected = false;
-	/// the right trigger is held for the active tool; the tablet cannot take focus meanwhile
-	bool right_trigger_tool_active = false;
-	int tablet_hover_object = -1;
-	int tablet_pressed_object = -1;
+	/// the trigger of a hand is held for the active tool; that hand cannot take the tablet focus meanwhile
+	bool trigger_tool_active[2] = { false, false };
+	/// a hand cannot point at a palette that is mounted on its own wrist
+	bool tablet_hand_allowed(int hand) const;
+	int tablet_hover_object[2] = { -1, -1 };
+	int tablet_pressed_object[2] = { -1, -1 };
 	/// cursor position and panel normal in the palette frame
-	vec3 tablet_cursor_local = vec3(0.f);
-	vec3 tablet_normal_local = vec3(0.f, 1.f, 0.f);
-	std::chrono::steady_clock::time_point tablet_press_time, tablet_last_repeat_time;
+	vec3 tablet_cursor_local[2] = { vec3(0.f), vec3(0.f) };
+	vec3 tablet_normal_local[2] = { vec3(0.f, 1.f, 0.f), vec3(0.f, 1.f, 0.f) };
+	std::chrono::steady_clock::time_point tablet_press_time[2], tablet_last_repeat_time[2];
 	cgv::render::cone_render_style tablet_cursor_style;
-	bool tablet_blocks_tool() const { return tablet_focus || tablet_captured; }
+	bool tablet_blocks_tool(int hand) const { return tablet_focus[hand] || tablet_captured[hand]; }
 	void update_tablet_pointer();
 	void update_tablet_hold_repeat();
-	void tablet_press();
-	void tablet_release();
+	void tablet_press(int hand);
+	void tablet_release(int hand);
 	/// 0 = no repeat, 1 = plain repeat, 2 = accelerating repeat while held
 	int tablet_repeat_mode(int id);
 	/// MCI aliases of opened sound files, an empty alias marks a file that failed to open
@@ -797,7 +805,12 @@ private:
 	bool use_vr_kit_as_pivot;
 
 	/*gui rendering */
-	static constexpr unsigned point_selection_hand = 1; //which hand is used for point selection (0=left, 1=right)
+	/// hand the tool members below (curr_offset_rhand, *_rhand poses) currently describe, see set_tool_hand(); 1 outside the labeling modes
+	unsigned point_selection_hand = 1;
+	/// hand that last started a tool action, the point cloud highlight follows it
+	unsigned last_tool_hand = 1;
+	/// pointer offset of each hand in world orientation
+	vec3 hand_offset[2];
 	static constexpr unsigned palette_hand = 0; //which hand is used for point selection (0=left, 1=right)
 	static constexpr unsigned mode_selection_hand = 0; //which hand is used for mode selection (0=left, 1=right)
 	
@@ -812,6 +825,10 @@ private:
 	box_selection_tool box_shaped_selection;
 	bool box_shaped_selection_is_constraint;
 	int selection_touched_corner = -1;
+	/// hand touching selection_touched_corner
+	int selection_touched_hand = -1;
+	/// hand that drives the box while it is being drawn
+	int box_owner_hand = 1;
 
 	// control points selection for hole filling
 	bool trigger_pressed = false;
@@ -893,7 +910,7 @@ private:
 
 	// --- Sculpt-to-label mode (LABELING_2) ---
 	bool sculpt_incrop_mode = false;  ///< false = outcrop (hide inside brush), true = incrop (keep inside brush)
-	bool sculpt_incrop_triggered = false; ///< edge-detection flag for incrop single-press
+	bool sculpt_incrop_triggered[2] = { false, false }; ///< edge-detection flag for incrop single-press, per hand
 	bool sculpt_marker_applied = false;   ///< true once marker bit has been applied to all visible points
 	static constexpr GLint SCULPT_MARKER_BIT = 0x0008; ///< bit 3, used to track sculpted points for restore
 	uint32_t sculpt_mode_label_id = (uint32_t)-1; ///< text label showing INCROP/OUTCROP state
@@ -901,7 +918,7 @@ private:
 
 	// --- Painter mode (LABELING) inpaint/outpaint ---
 	bool painter_outpaint_mode = false;  ///< false = inpaint (label inside brush), true = outpaint (label outside brush)
-	bool painter_outpaint_triggered = false; ///< edge-detection flag for outpaint single-press
+	bool painter_outpaint_triggered[2] = { false, false }; ///< edge-detection flag for outpaint single-press, per hand
 	uint32_t painter_mode_label_id = (uint32_t)-1; ///< text label showing INPAINT/OUTPAINT state
 	/// true from the first stroke until the strokes are committed or cancelled
 	bool painter_session_active = false;
@@ -933,10 +950,12 @@ private:
 	bool cp_subtractive_mode = false;             ///< false = add CP mode, true = delete nearest CP mode
 	std::future<void> cp_build_future;            ///< handle for background knn build thread
 	// ray interaction state
-	bool cp_ray_active = false;                   ///< true while right trigger is held
-	vec3 cp_hit_point;                            ///< last raycast hit position (world space)
-	bool cp_hit_valid = false;                    ///< true if ray currently hits point cloud
-	float cp_hit_t = 0.f;                         ///< ray parameter at hit
+	bool cp_ray_active[2] = { false, false };     ///< true while the trigger of that hand is held
+	vec3 cp_hit_point[2];                         ///< last raycast hit position (world space)
+	bool cp_hit_valid[2] = { false, false };      ///< true if the ray currently hits the point cloud
+	float cp_hit_t[2] = { 0.f, 0.f };             ///< ray parameter at hit
+	bool cp_any_ray_active() const { return cp_ray_active[0] || cp_ray_active[1]; }
+	void cp_clear_rays() { cp_ray_active[0] = cp_ray_active[1] = false; cp_hit_valid[0] = cp_hit_valid[1] = false; }
 	int cp_hover_index = -1;                      ///< point under the held ray, previewed as a tentative CP (-1 = none)
 	// live preview
 	std::vector<GLint> cp_preview_labels;         ///< Dijkstra result preview (per-point, -1 = no label)

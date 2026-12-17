@@ -199,6 +199,7 @@ pointcloud_labeling_tool::pointcloud_labeling_tool() : palette_clipboard_record_
 	// offset in minus Z axis -0.1f
 	initial_offset_rhand = vec3(0, 0, -0.1f);
 	curr_offset_rhand = initial_offset_rhand;
+	hand_offset[0] = hand_offset[1] = initial_offset_rhand;
 	
 	build_palette();
 	
@@ -586,12 +587,16 @@ bool pointcloud_labeling_tool::init(cgv::render::context& ctx)
 
 		int label_left_track_pad_up = controller_labels[0].add_variant(CLP_TRACKPAD_UP, "next interaction", controller_label_color);
 		int label_left_track_pad_down = controller_labels[0].add_variant(CLP_TRACKPAD_DOWN, "prev. interaction", controller_label_color);
+		// in the labeling modes the left stick moves the viewer like the right one
+		int label_left_move_up = controller_labels[0].add_variant(CLP_TRACKPAD_UP, "forward", controller_label_color);
+		int label_left_move_down = controller_labels[0].add_variant(CLP_TRACKPAD_DOWN, "backward", controller_label_color);
 
 		for (int i = 0; i < InteractionMode::NUM_OF_INTERACTIONS; ++i) {
+			const bool labeling = i == InteractionMode::LABELING || i == InteractionMode::LABELING_2 || i == InteractionMode::LABELING_3;
 			controller_label_variants[1][i][CLP_TRACKPAD_UP].push_back(label_right_track_pad_up);
 			controller_label_variants[1][i][CLP_TRACKPAD_DOWN].push_back(label_right_track_pad_down);
-			controller_label_variants[0][i][CLP_TRACKPAD_UP].push_back(label_left_track_pad_up);
-			controller_label_variants[0][i][CLP_TRACKPAD_DOWN].push_back(label_left_track_pad_down);
+			controller_label_variants[0][i][CLP_TRACKPAD_UP].push_back(labeling ? label_left_move_up : label_left_track_pad_up);
+			controller_label_variants[0][i][CLP_TRACKPAD_DOWN].push_back(labeling ? label_left_move_down : label_left_track_pad_down);
 		}
 	}
 
@@ -706,7 +711,7 @@ bool pointcloud_labeling_tool::init(cgv::render::context& ctx)
 		controller_label_variants[1][InteractionMode::LABELING][CLP_TRIGGER].push_back(
 			controller_labels[1].add_variant(CLP_TRIGGER, "paint", controller_label_color));
 		controller_label_variants[0][InteractionMode::LABELING][CLP_TRIGGER].push_back(
-			controller_labels[0].add_variant(CLP_TRIGGER, "in/outpaint", controller_label_color));
+			controller_labels[0].add_variant(CLP_TRIGGER, "paint", controller_label_color));
 
 		// Shape labels for left controller stick horizontal
 		controller_label_variants[0][InteractionMode::LABELING][CLP_TRACKPAD_LEFT].push_back(
@@ -788,7 +793,7 @@ bool pointcloud_labeling_tool::init(cgv::render::context& ctx)
 		controller_label_variants[1][InteractionMode::LABELING_2][CLP_TRIGGER].push_back(
 			controller_labels[1].add_variant(CLP_TRIGGER, "sculpt", controller_label_color));
 		controller_label_variants[0][InteractionMode::LABELING_2][CLP_TRIGGER].push_back(
-			controller_labels[0].add_variant(CLP_TRIGGER, "in/outcrop", controller_label_color));
+			controller_labels[0].add_variant(CLP_TRIGGER, "sculpt", controller_label_color));
 
 		// Shape labels for left controller stick horizontal (sculpt chisel shape)
 		controller_label_variants[0][InteractionMode::LABELING_2][CLP_TRACKPAD_LEFT].push_back(
@@ -868,7 +873,7 @@ bool pointcloud_labeling_tool::init(cgv::render::context& ctx)
 		controller_label_variants[1][InteractionMode::LABELING_3][CLP_TRIGGER].push_back(
 			controller_labels[1].add_variant(CLP_TRIGGER, "place CP", controller_label_color));
 		controller_label_variants[0][InteractionMode::LABELING_3][CLP_TRIGGER].push_back(
-			controller_labels[0].add_variant(CLP_TRIGGER, "add/del CP", controller_label_color));
+			controller_labels[0].add_variant(CLP_TRIGGER, "place CP", controller_label_color));
 	}
 
 	// Instance constraint warning pop-up (shown for 3 s on right controller, same position as tips)
@@ -1323,6 +1328,8 @@ void pointcloud_labeling_tool::draw(cgv::render::context & ctx)
 				// pick shader program, compute selection center and set uniforms based on used shape
 
 				auto start_select = std::chrono::steady_clock::now();
+				// the highlight follows the hand that last used a tool
+				set_tool_hand(last_tool_hand);
 				switch (point_selection_shape) {
 				case SS_SPHERE: {
 					selection_center_in_world_space = (cgv::math::pose_position(controller_poses[point_selection_hand]) + shape_offset(sphere_style_rhand.radius)).lift();
@@ -1395,6 +1402,7 @@ void pointcloud_labeling_tool::draw(cgv::render::context & ctx)
 					active_label_prog = &shader_manager.get_clod_render_shader(ctx, SS_NONE, lighting);
 				}
 				auto stop_select = std::chrono::steady_clock::now();
+				set_tool_hand(1);
 				diff_select = stop_select - start_select;
 			}
 			else { //no labeling
@@ -1801,9 +1809,11 @@ void pointcloud_labeling_tool::draw(cgv::render::context & ctx)
 		const rgba& lc = palette.object_color(picked_sphere_index);
 		arrow_color = rgb(lc.R(), lc.G(), lc.B());
 	}
-	render_a_handhold_arrow(ctx, arrow_color, 0.1f);
-	// near a menu only the pointer arrow and the cursor disc remain
-	const bool hide_tool = tablet_blocks_tool();
+	render_a_handhold_arrow(ctx, arrow_color, 0.1f, 1);
+	if (is_labeling_mode(interaction_mode))
+		render_a_handhold_arrow(ctx, arrow_color, 0.1f, 0);
+	// near a menu only the pointer arrow and the cursor disc remain; hide_tool refers to the right hand
+	const bool hide_tool = tablet_blocks_tool(1);
 
 	// TELEPORT and CONFIG menus live in the same palette frame as the labeling palette
 	if (!is_labeling_mode(interaction_mode)) {
@@ -1954,42 +1964,49 @@ void pointcloud_labeling_tool::draw(cgv::render::context & ctx)
 		}
 
 
-		//draw picked shape on right vr controller (not in LABELING_3 — uses ray instead)
-		if ((InteractionMode)interaction_mode != InteractionMode::LABELING_3 && !hide_tool) {
-			if (point_editing_tool == pallete_tool::PT_BRUSH) {
-				switch (point_selection_shape) {
-				case SS_SPHERE:
-					render_palette_sphere_on_rhand(ctx, color);
-					break;
-				case SS_PLANE:
-					render_palette_plane_on_rhand(ctx, color);
-					break;
-				case SS_CUBOID:
-					render_palette_cube_on_rhand(ctx, color);
-					break;
-				case SS_CONE:
-					render_palette_cone_on_rhand(ctx, color);
-					break;
-				case SS_CYLINDER:
-					render_palette_cylinder_on_rhand(ctx, color);
-					break;
+		//draw picked shape on both vr controllers (not in LABELING_3 — uses ray instead)
+		if ((InteractionMode)interaction_mode != InteractionMode::LABELING_3) {
+			for (unsigned hand = 0; hand < 2; ++hand) {
+				if (tablet_blocks_tool(hand))
+					continue;
+				set_tool_hand(hand);
+				if (point_editing_tool == pallete_tool::PT_BRUSH) {
+					switch (point_selection_shape) {
+					case SS_SPHERE:
+						render_palette_sphere_on_rhand(ctx, color);
+						break;
+					case SS_PLANE:
+						render_palette_plane_on_rhand(ctx, color);
+						break;
+					case SS_CUBOID:
+						render_palette_cube_on_rhand(ctx, color);
+						break;
+					case SS_CONE:
+						render_palette_cone_on_rhand(ctx, color);
+						break;
+					case SS_CYLINDER:
+						render_palette_cylinder_on_rhand(ctx, color);
+						break;
+					}
+				}
+				else if (point_editing_tool == pallete_tool::PT_SELECTION) {
+					//this is for copy selection
+					glDisable(GL_CULL_FACE);
+					glEnable(GL_BLEND);
+					glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+					sphere_style_rhand.material.set_transparency(0.4);
+					auto& sr = cgv::render::ref_sphere_renderer(ctx);
+					float radius = box_shaped_selection.corner_node_radius();
+					sr.set_render_style(sphere_style_rhand);
+					const vec3 tip = cgv::math::pose_position(controller_poses[hand]) + curr_offset_rhand;
+					sr.set_position_array(ctx, &tip, 1);
+					sr.set_color_array(ctx, &color, 1);
+					sr.set_radius_array(ctx, &radius, 1);
+					sr.render(ctx, 0, 1);
+					glDisable(GL_BLEND);
 				}
 			}
-			else if (point_editing_tool == pallete_tool::PT_SELECTION) {
-				//this is for copy selection
-				glDisable(GL_CULL_FACE);
-				glEnable(GL_BLEND);
-				glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-				sphere_style_rhand.material.set_transparency(0.4);
-				auto& sr = cgv::render::ref_sphere_renderer(ctx);
-				float radius = box_shaped_selection.corner_node_radius();
-				sr.set_render_style(sphere_style_rhand);
-				sr.set_position_array(ctx, &(cgv::math::pose_position(controller_poses[1]) + curr_offset_rhand), 1);// picked_sphere_index changes in POSE event 
-				sr.set_color_array(ctx, &color, 1);
-				sr.set_radius_array(ctx, &radius, 1);
-				sr.render(ctx, 0, 1);
-				glDisable(GL_BLEND);
-			}
+			set_tool_hand(1);
 
 			// draw selection / constraints box
 			if (point_editing_tool == pallete_tool::PT_SELECTION || box_shaped_selection_is_constraint) {
@@ -2003,22 +2020,23 @@ void pointcloud_labeling_tool::draw(cgv::render::context & ctx)
 			sr.set_render_style(sphere_style_rhand);
 			mat4 model = concat_mat; // float precision model transform
 
-			// Draw ray and hit indicator while trigger is held
-			if (cp_ray_active && vr_view_ptr) {
+			// Draw ray and hit indicator of every hand whose trigger is held
+			for (int hand = 0; hand < 2; ++hand) {
+			if (cp_ray_active[hand] && vr_view_ptr) {
 				const vr::vr_kit_state* state_ptr = vr_view_ptr->get_current_vr_state();
 				if (state_ptr) {
 					vec3 ray_origin, ray_direction;
-					state_ptr->controller[1].put_ray(&ray_origin(0), &ray_direction(0));
+					state_ptr->controller[hand].put_ray(&ray_origin(0), &ray_direction(0));
 
 					float ray_length = 1e3f;
 					rgb ray_color(0.8f, 0.2f, 0.8f); // purple ray
-					if (cp_hit_valid) {
-						ray_length = cgv::math::dot(ray_direction, cp_hit_point - ray_origin);
+					if (cp_hit_valid[hand]) {
+						ray_length = cgv::math::dot(ray_direction, cp_hit_point[hand] - ray_origin);
 						ray_color = rgb(0.4f, 0.9f, 0.4f); // green when hitting
 
 						// Draw hit sphere on the point cloud surface
-						float hit_r = std::max(0.003f, 0.008f * cp_hit_t);
-						sr.set_position(ctx, cp_hit_point);
+						float hit_r = std::max(0.003f, 0.008f * cp_hit_t[hand]);
+						sr.set_position(ctx, cp_hit_point[hand]);
 						sr.set_radius_array(ctx, &hit_r, 1);
 						rgb hit_color = cp_subtractive_mode ? rgb(1.f, 0.2f, 0.2f) : rgb(0.2f, 1.f, 0.2f);
 						sr.set_color(ctx, hit_color);
@@ -2029,7 +2047,7 @@ void pointcloud_labeling_tool::draw(cgv::render::context & ctx)
 					std::array<vec3, 2> P;
 					std::array<float, 2> R;
 					std::array<rgb, 2> C;
-					P[0] = ray_origin + curr_offset_rhand;
+					P[0] = ray_origin + hand_offset[hand];
 					P[1] = ray_origin + ray_length * ray_direction;
 					R[0] = R[1] = teleport_ray_radius * 0.25f;
 					C[0] = C[1] = ray_color;
@@ -2041,6 +2059,7 @@ void pointcloud_labeling_tool::draw(cgv::render::context & ctx)
 					cr.set_radius_array(ctx, R.data(), 2);
 					cr.render(ctx, 0, 2);
 				}
+			}
 			}
 
 			// Draw confirmed control points as larger labeled spheres
@@ -2091,13 +2110,15 @@ void pointcloud_labeling_tool::draw(cgv::render::context & ctx)
 		render_palette_sphere_on_rhand(ctx, rgba(0.4, 0.4, 0.8, 0.4));
 	}
 
-	if (hide_tool) {
+	for (int cursor_hand = 0; cursor_hand < 2; ++cursor_hand) {
+		if (!tablet_focus[cursor_hand] && !tablet_captured[cursor_hand])
+			continue;
 		const mat34 pose = current_palette_pose();
-		const vec3 c = pose * tablet_cursor_local.lift();
-		vec3 n = cgv::math::pose_orientation(pose) * tablet_normal_local;
+		const vec3 c = pose * tablet_cursor_local[cursor_hand].lift();
+		vec3 n = cgv::math::pose_orientation(pose) * tablet_normal_local[cursor_hand];
 		n = cgv::math::normalize(n);
 		// thin capped cylinder lying on the panel = flat disc; it shrinks while a button is held
-		const float r = (tablet_captured && tablet_pressed_object >= 0) ? 0.75f * tablet_cursor_radius : tablet_cursor_radius;
+		const float r = (tablet_captured[cursor_hand] && tablet_pressed_object[cursor_hand] >= 0) ? 0.75f * tablet_cursor_radius : tablet_cursor_radius;
 		auto& cr = cgv::render::ref_cone_renderer(ctx);
 		cr.set_render_style(tablet_cursor_style);
 		// the cursor must never be covered by the button icons it points at
@@ -2178,19 +2199,69 @@ void pointcloud_labeling_tool::render_candidate_modes(cgv::render::context& ctx)
 	sr_mode.render(ctx, 0, 5);
 }
 ///
-void pointcloud_labeling_tool::render_a_handhold_arrow(cgv::render::context& ctx, rgb c, float r) {
-	if (curr_offset_rhand.length() < 1e-6)
+void pointcloud_labeling_tool::render_a_handhold_arrow(cgv::render::context& ctx, rgb c, float r, unsigned hand) {
+	if (hand_offset[hand].length() < 1e-6)
 		return;
 	
 	float previous_scale = ars.length_scale;
 	ars.length_scale = 1.0f;
 	cgv::render::arrow_renderer& a_renderer = ref_arrow_renderer(ctx);
 	a_renderer.set_render_style(ars);
-	a_renderer.set_position_array(ctx, &cgv::math::pose_position(controller_poses[1]), 1);
+	const vec3 arrow_origin = cgv::math::pose_position(controller_poses[hand]);
+	const vec3 arrow_direction = hand_offset[hand];
+	a_renderer.set_position_array(ctx, &arrow_origin, 1);
 	a_renderer.set_color_array(ctx, &c, 1);
-	a_renderer.set_direction_array(ctx, &curr_offset_rhand, 1);
+	a_renderer.set_direction_array(ctx, &arrow_direction, 1);
 	a_renderer.render(ctx, 0, 1);
 	ars.length_scale = previous_scale;
+}
+
+void pointcloud_labeling_tool::set_tool_hand(unsigned hand)
+{
+	point_selection_hand = hand;
+	curr_offset_rhand = hand_offset[hand];
+	const mat3 hand_orientation = cgv::math::pose_orientation(controller_poses[hand]);
+	const vec3 hand_position = cgv::math::pose_position(controller_poses[hand]);
+
+	// PLANE
+	plane_box_rhand = box3(vec3(-0.001f, -1.f, -1.f), vec3(0.001f, 1.f, 1.f));
+	plane_box_rhand.translate(hand_position + curr_offset_rhand);
+	plane_orientation_rhand = hand_orientation;
+	// CUBOID
+	const float cube_height = cube_rhand_flat ? cube_length * 0.125f : cube_length;
+	cube_rhand = box3(vec3(-cube_length, -cube_height, -cube_length), vec3(cube_length, cube_height, cube_length));
+	cube_orientation_rhand = hand_orientation;
+	// CONE
+	cone_orientation_rhand = hand_orientation;
+	// CYLINDER is sideways (paint roller): -90deg around Y so the shader's +Z becomes the controller's +X
+	cylinder_orientation_rhand = hand_orientation;
+	quat z_to_x_rot(vec3(0, 1, 0), -(float)HALF_PI);
+	cylinder_orientation_rhand *= z_to_x_rot;
+}
+
+bool pointcloud_labeling_tool::hand_carries_tool(int hand) const
+{
+	return hand == 1 || (hand == 0 && is_labeling_mode(interaction_mode));
+}
+
+void pointcloud_labeling_tool::move_tracking_origin(int hand, int direction)
+{
+	c_pos = vr_view_ptr->get_tracking_origin();
+	const mat3 hand_orientation = cgv::math::pose_orientation(controller_poses[hand]);
+	p.position = hand_orientation * vec3(0.0f, 0.0f, -direction * 1.0f) * 0.1f + c_pos;
+	p.color = rgb(1.0, 0.0, 0.0);
+	p.radius = 0.15f;
+	vr_view_ptr->set_tracking_origin(p.position);
+}
+
+bool pointcloud_labeling_tool::tablet_hand_allowed(int hand) const
+{
+	if (!hand_carries_tool(hand))
+		return false;
+	// the palette sits on the left wrist unless it floats or is locked in place
+	if (hand == (int)palette_hand && palette_position != (int)PalettePosition::HEAD_SIDES && !palette_lock_side_panels)
+		return false;
+	return true;
 }
 
 // step_width = 0.05
@@ -2625,8 +2696,7 @@ void pointcloud_labeling_tool::build_palette()
 								unified_undo_stack.push_back(std::move(_e));
 								cp_undo_buffer.clear();
 							}
-							cp_ray_active = false;
-							cp_hit_valid = false;
+							cp_clear_rays();
 							cp_preview_dirty = false;
 							instance_counter++;
 							recompute_instance_label();
@@ -2641,8 +2711,7 @@ void pointcloud_labeling_tool::build_palette()
 					cp_restore_labels(cp_undo_buffer);
 					cp_control_points.clear();
 					cp_session_active = false;
-					cp_ray_active = false;
-					cp_hit_valid = false;
+					cp_clear_rays();
 					cp_preview_dirty = false;
 					std::cout << "[CP] Palette CANCEL: all control points discarded.\n";
 				}
@@ -3253,46 +3322,48 @@ void pointcloud_labeling_tool::play_sound(const std::string& file_name)
 
 void pointcloud_labeling_tool::update_tablet_pointer()
 {
-	// while captured the cursor stays where the trigger was pressed (in the palette frame)
-	if (tablet_captured)
-		return;
 	const vr::vr_kit_state* state = vr_view_ptr ? vr_view_ptr->get_current_vr_state() : nullptr;
-	if (!state || state->controller[1].status != vr::VRS_TRACKED || right_trigger_tool_active) {
-		tablet_focus = false;
-		tablet_hover_object = -1;
-		return;
-	}
-	const vec3 tip = cgv::math::pose_position(controller_poses[1]) + curr_offset_rhand;
-	const vrui::palette::hover_result hover = palette.hover_test(tip, current_palette_pose(),
-		tablet_focus ? tablet_hover_exit_distance : tablet_hover_distance,
-		tablet_behind_distance, tablet_margin, tablet_button_tolerance);
-	tablet_focus = hover.on_tablet;
-	tablet_hover_object = hover.object;
-	if (hover.on_tablet) {
-		tablet_cursor_local = hover.cursor;
-		tablet_normal_local = hover.normal;
+	for (int hand = 0; hand < 2; ++hand) {
+		// while captured the cursor stays where the trigger was pressed (in the palette frame)
+		if (tablet_captured[hand])
+			continue;
+		const bool had_focus = tablet_focus[hand];
+		tablet_focus[hand] = false;
+		tablet_hover_object[hand] = -1;
+		if (!state || !tablet_hand_allowed(hand) || state->controller[hand].status != vr::VRS_TRACKED || trigger_tool_active[hand])
+			continue;
+		const vec3 tip = cgv::math::pose_position(controller_poses[hand]) + hand_offset[hand];
+		const vrui::palette::hover_result hover = palette.hover_test(tip, current_palette_pose(),
+			had_focus ? tablet_hover_exit_distance : tablet_hover_distance,
+			tablet_behind_distance, tablet_margin, tablet_button_tolerance);
+		if (!hover.on_tablet)
+			continue;
+		tablet_focus[hand] = true;
+		tablet_hover_object[hand] = hover.object;
+		tablet_cursor_local[hand] = hover.cursor;
+		tablet_normal_local[hand] = hover.normal;
 	}
 }
 
-void pointcloud_labeling_tool::tablet_press()
+void pointcloud_labeling_tool::tablet_press(int hand)
 {
-	tablet_captured = true;
-	tablet_pressed_object = tablet_hover_object;
-	if (!palette.object_id_is_valid(tablet_pressed_object)) {
-		tablet_pressed_object = -1;
+	tablet_captured[hand] = true;
+	tablet_pressed_object[hand] = tablet_hover_object[hand];
+	if (!palette.object_id_is_valid(tablet_pressed_object[hand])) {
+		tablet_pressed_object[hand] = -1;
 		play_sound("BUTT_ERROR.mp3");
 		return;
 	}
-	tablet_press_time = tablet_last_repeat_time = std::chrono::steady_clock::now();
+	tablet_press_time[hand] = tablet_last_repeat_time[hand] = std::chrono::steady_clock::now();
 	palette_click_rejected = false;
-	palette.trigger_function(tablet_pressed_object);
+	palette.trigger_function(tablet_pressed_object[hand]);
 	play_sound(palette_click_rejected ? "BUTT_ERROR.mp3" : "BUTT_CLICK.mp3");
 }
 
-void pointcloud_labeling_tool::tablet_release()
+void pointcloud_labeling_tool::tablet_release(int hand)
 {
-	tablet_captured = false;
-	tablet_pressed_object = -1;
+	tablet_captured[hand] = false;
+	tablet_pressed_object[hand] = -1;
 }
 
 int pointcloud_labeling_tool::tablet_repeat_mode(int id)
@@ -3324,26 +3395,28 @@ int pointcloud_labeling_tool::tablet_repeat_mode(int id)
 
 void pointcloud_labeling_tool::update_tablet_hold_repeat()
 {
-	if (!tablet_captured || !palette.object_id_is_valid(tablet_pressed_object) ||
-		!palette.object_is_visible(tablet_pressed_object))
-		return;
-	const int mode = tablet_repeat_mode(tablet_pressed_object);
-	if (mode == 0)
-		return;
-	const auto now = std::chrono::steady_clock::now();
-	const double held = std::chrono::duration<double>(now - tablet_press_time).count();
-	if (held < tablet_repeat_delay ||
-		std::chrono::duration<double>(now - tablet_last_repeat_time).count() < tablet_repeat_interval)
-		return;
-	int steps = 1;
-	if (mode == 2) {
-		// same curve as the CP stick: grows logarithmically and saturates at 10 steps after ~6 s
-		const double t = held - tablet_repeat_delay;
-		steps = (int)std::ceil(std::min(10.0, 1.0 + 9.0 * std::log1p(t) / std::log1p(6.0)));
+	for (int hand = 0; hand < 2; ++hand) {
+		if (!tablet_captured[hand] || !palette.object_id_is_valid(tablet_pressed_object[hand]) ||
+			!palette.object_is_visible(tablet_pressed_object[hand]))
+			continue;
+		const int mode = tablet_repeat_mode(tablet_pressed_object[hand]);
+		if (mode == 0)
+			continue;
+		const auto now = std::chrono::steady_clock::now();
+		const double held = std::chrono::duration<double>(now - tablet_press_time[hand]).count();
+		if (held < tablet_repeat_delay ||
+			std::chrono::duration<double>(now - tablet_last_repeat_time[hand]).count() < tablet_repeat_interval)
+			continue;
+		int steps = 1;
+		if (mode == 2) {
+			// same curve as the CP stick: grows logarithmically and saturates at 10 steps after ~6 s
+			const double t = held - tablet_repeat_delay;
+			steps = (int)std::ceil(std::min(10.0, 1.0 + 9.0 * std::log1p(t) / std::log1p(6.0)));
+		}
+		for (int s = 0; s < steps; ++s)
+			palette.trigger_function(tablet_pressed_object[hand]);
+		tablet_last_repeat_time[hand] = now;
 	}
-	for (int s = 0; s < steps; ++s)
-		palette.trigger_function(tablet_pressed_object);
-	tablet_last_repeat_time = now;
 }
 
 void pointcloud_labeling_tool::refresh_button_icon_tints()
@@ -3376,8 +3449,9 @@ void pointcloud_labeling_tool::refresh_button_icon_tints()
 		palette.set_object_icon_tint(id_tips, dark_tint);
 
 	// a button held with the trigger stays pressed down
-	if (tablet_captured && palette.object_id_is_valid(tablet_pressed_object))
-		palette.set_object_icon_tint(tablet_pressed_object, dark_tint);
+	for (int hand = 0; hand < 2; ++hand)
+		if (tablet_captured[hand] && palette.object_id_is_valid(tablet_pressed_object[hand]))
+			palette.set_object_icon_tint(tablet_pressed_object[hand], dark_tint);
 
 	// mode dropup: the active mode is dark
 	if (mode_dropdown_open) {
@@ -3902,11 +3976,11 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 				ori = vrpe.get_orientation();
 			}
 
-			// update offset on right hand
-			if (ci == 1) {
+			// update the pointer offset of the hand
+			{
 				vec3 off = initial_offset_rhand;
 				vrpe.get_quaternion().rotate(off);
-				curr_offset_rhand = off;
+				hand_offset[ci] = off;
 			}
 			// pick a mode
 			if (is_selecting_mode)
@@ -4006,56 +4080,48 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 			}
 
 			// palette buttons are no longer touched by passing through them, see update_tablet_pointer()
-			if (is_labeling_mode(interaction_mode))
+			// the tool members (offset, shape poses) describe the hand of this event while it is handled
+			const bool tool_hand_event = hand_carries_tool(ci);
+			set_tool_hand(tool_hand_event ? ci : 1);
+			if (is_labeling_mode(interaction_mode) && tool_hand_event)
 			{
 				vec3 picking_position_rhand = cgv::math::pose_position(controller_poses[point_selection_hand]) + curr_offset_rhand;
 
 				// continue based labeling tool mode
 				if (point_editing_tool == pallete_tool::PT_SELECTION) {
-					if (box_shaped_selection.phase() == box_selection_phase::FIRST_POINT_CONFIRMED) {
-						box_shaped_selection.orientation() = quat(mat3(3, 3, vr_view_ptr->get_current_vr_state()->controller[0].pose));
+					if (box_shaped_selection.phase() == box_selection_phase::FIRST_POINT_CONFIRMED && ci == box_owner_hand) {
+						// the other hand gives the box its orientation
+						box_shaped_selection.orientation() = quat(mat3(3, 3, vr_view_ptr->get_current_vr_state()->controller[1 - ci].pose));
 					}
 					//check if controller is near enough to a corner node
 					if (box_shaped_selection.phase() == box_selection_phase::SECOND_POINT_CONFIRMED) {
-						selection_touched_corner = -1;
+						int touched_corner = -1;
 						auto& corners = box_shaped_selection.get_corners();
 						for (int i = 0; i < corners.size(); ++i) {
 							const vec3& corner = corners[i];
 							float current_dist = (corner - picking_position_rhand).length();
 							if (current_dist < box_shaped_selection.corner_node_radius()) {
-								selection_touched_corner = i;
+								touched_corner = i;
 								break;
 							}
+						}
+						if (touched_corner >= 0) {
+							selection_touched_corner = touched_corner;
+							selection_touched_hand = ci;
+						}
+						else if (selection_touched_hand == ci || selection_touched_hand < 0) {
+							selection_touched_corner = -1;
+							selection_touched_hand = -1;
 						}
 					}
 				}
 
 			}
-			//update shapes for rendering
-			{
-				//PLANE
-				plane_box_rhand = box3(vec3(-0.001f, -1.f, -1.f), vec3(0.001f, 1.f, 1.f));
-				plane_box_rhand.translate(cgv::math::pose_position(controller_poses[point_selection_hand]) + curr_offset_rhand);
-				plane_orientation_rhand = cgv::math::pose_orientation(controller_poses[point_selection_hand]);
-				//CUBOID
-				float cube_height = cube_rhand_flat ? cube_length * 0.125f : cube_length;
-				cube_rhand = box3(vec3(-cube_length, -cube_height, -cube_length), vec3(cube_length, cube_height, cube_length));
-				cube_orientation_rhand = cgv::math::pose_orientation(controller_poses[point_selection_hand]);
-				//CONE & CYLINDER
-				cone_orientation_rhand = cgv::math::pose_orientation(controller_poses[point_selection_hand]);
-				// Cylinder is sideways (paint roller): compose controller orientation with Z-to-X rotation
-				cylinder_orientation_rhand = cgv::math::pose_orientation(controller_poses[point_selection_hand]);
-				{
-					// Apply -90deg around Y so shader's +Z becomes controller's +X (sideways)
-					quat z_to_x_rot(vec3(0, 1, 0), -(float)HALF_PI);
-					cylinder_orientation_rhand *= z_to_x_rot;
-				}
-			}
 
 			/// repeating actions while the trigger is held
 			auto& state = vrpe.get_state();
-			if (ci == 1) {
-				if ((state.controller[1].axes[2] > 0.25 && !tablet_blocks_tool()) || start_l) {
+			if (tool_hand_event) {
+				if ((state.controller[ci].axes[2] > 0.25 && !tablet_blocks_tool(ci)) || (ci == 1 && start_l)) {
 					// label points if trigger is pressed
 					if ((InteractionMode)interaction_mode == InteractionMode::LABELING_2) {
 						// --- SCULPT MODE: hide points with brush ---
@@ -4096,9 +4162,9 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 									break;
 								}
 							}
-							else if (!sculpt_incrop_triggered) {
+							else if (!sculpt_incrop_triggered[ci]) {
 								// INCROP: edge-triggered — hide visible points OUTSIDE brush only
-								sculpt_incrop_triggered = true;
+								sculpt_incrop_triggered[ci] = true;
 								GLint mark_label = make_label(0, (uint32_t)point_label_group::SELECTED_BIT);
 								GLint hide_label = ~make_label(0, point_label_group::VISIBLE);
 								GLint unmark_label = ~make_label(0, (uint32_t)point_label_group::SELECTED_BIT);
@@ -4187,9 +4253,9 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 								}
 								}
 							}
-							else if (!painter_outpaint_triggered) {
+							else if (!painter_outpaint_triggered[ci]) {
 								// OUTPAINT: edge-triggered — label all points OUTSIDE brush
-								painter_outpaint_triggered = true;
+								painter_outpaint_triggered[ci] = true;
 								GLint mark_label = make_label(0, (uint32_t)point_label_group::SELECTED_BIT);
 								GLint unmark_label = ~make_label(0, (uint32_t)point_label_group::SELECTED_BIT);
 
@@ -4261,13 +4327,15 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 								//first point is set in on_throttle_threshold method
 							//}
 							if (box_shaped_selection.phase() == box_selection_phase::FIRST_POINT_CONFIRMED) {
-								//set second point as long trigger is held
-								box_shaped_selection.point(1) = cgv::math::pose_position(controller_poses[ci]) + shape_offset(0.f);
-								//box_shaped_selection.orientation() = vrpe.get_quaternion();
-								box_shaped_selection.update_selection();
+								//set second point as long trigger is held (only by the hand that set the first point)
+								if (ci == box_owner_hand) {
+									box_shaped_selection.point(1) = cgv::math::pose_position(controller_poses[ci]) + shape_offset(0.f);
+									//box_shaped_selection.orientation() = vrpe.get_quaternion();
+									box_shaped_selection.update_selection();
+								}
 							}
 							else if (box_shaped_selection.phase() == box_selection_phase::SECOND_POINT_CONFIRMED) {
-								if (selection_touched_corner >= 0) {
+								if (selection_touched_corner >= 0 && selection_touched_hand == ci) {
 									//change selection box if touched at corner
 									vec3 picking_position = cgv::math::pose_position(controller_poses[point_selection_hand]) + curr_offset_rhand;
 									box_shaped_selection.set_corner(selection_touched_corner, picking_position);
@@ -4282,25 +4350,10 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 						//draw teleport destination
 						draw_teleport_destination = point_server_ptr->raycast_points(-controller_poses[cid].col(2), controller_poses[cid].col(3), teleport_ray_radius, teleport_destination_t, teleport_destination_point);
 					}
-					else if ((InteractionMode)interaction_mode == InteractionMode::LABELING_3 && cp_ray_active) {
-						static constexpr int cid = 1;
-						cp_hit_valid = point_server_ptr->raycast_points(-controller_poses[cid].col(2), controller_poses[cid].col(3), teleport_ray_radius, cp_hit_t, cp_hit_point);
-						// preview the spread of a control point at the aimed point while the trigger is held
-						int hover = -1;
-						if (cp_hit_valid && !cp_subtractive_mode && cp_knn_ready.load()) {
-							vec4 hp4 = cgv::math::inv(mat4(concat_mat)) * cp_hit_point.lift();
-							point_cloud_types::Idx idx = -1;
-							{
-								std::lock_guard<std::mutex> ann_lock(cp_ann_mutex);
-								idx = cp_ann_tree.find_closest(vec3(hp4.x(), hp4.y(), hp4.z()));
-							}
-							if (idx >= 0 && (size_t)idx < source_point_cloud.get_nr_points())
-								hover = (int)idx;
-						}
-						if (hover != cp_hover_index) {
-							cp_hover_index = hover;
-							cp_request_preview_update();
-						}
+					else if ((InteractionMode)interaction_mode == InteractionMode::LABELING_3 && cp_ray_active[ci]) {
+						const int cid = ci;
+						// only the ray and hit marker are shown while held; the label spread is computed on release
+						cp_hit_valid[ci] = point_server_ptr->raycast_points(-controller_poses[cid].col(2), controller_poses[cid].col(3), teleport_ray_radius, cp_hit_t[ci], cp_hit_point[ci]);
 					}
 					else if ((InteractionMode)interaction_mode == InteractionMode::CONFIG) 
 					{
@@ -4347,6 +4400,7 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 					}
 				}
 			}
+			set_tool_hand(1);
 		}
 		case cgv::gui::EID_KEY:
 		{
@@ -4498,20 +4552,14 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 				trackpad_direction = (trackpad_direction == 0) ? 1 : trackpad_direction;
 			case vr::VR_DPAD_DOWN:
 				trackpad_direction = (trackpad_direction == 0) ? -1 : trackpad_direction;
-				//switch interaction mode
-				if (vrke.get_controller_index() == 0) {
+				//switch interaction mode (left hand, only outside the labeling modes; there the mode is chosen in the palette)
+				if (vrke.get_controller_index() == 0 && !is_labeling_mode(interaction_mode)) {
 					if (!step_interaction_mode(trackpad_direction))
 						break;
 				}
 				//move
-				if (vrke.get_controller_index() == 1) {
-					c_pos = vr_view_ptr->get_tracking_origin();
-					//std::cout << "pos: " << c_pos << std::endl;
-					
-					p.position = ori * vec3(0.0f, 0.0f, -trackpad_direction*1.0f) * 0.1f + c_pos;
-					p.color = rgb(1.0, 0.0, 0.0);
-					p.radius = 0.15f;
-					vr_view_ptr->set_tracking_origin(p.position);
+				else if (vrke.get_controller_index() == 0 || vrke.get_controller_index() == 1) {
+					move_tracking_origin(vrke.get_controller_index(), trackpad_direction);
 				}
 
 				break;
@@ -4562,8 +4610,7 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 					cp_restore_labels(cp_undo_buffer);
 					cp_control_points.clear();
 					cp_session_active = false;
-					cp_ray_active = false;
-					cp_hit_valid = false;
+					cp_clear_rays();
 					cp_preview_dirty = false;
 					std::cout << "[CP] Session cancelled: all control points discarded.\n";
 				}
@@ -4652,8 +4699,7 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 							unified_undo_stack.push_back(std::move(e));
 							cp_undo_buffer.clear();
 						}
-						cp_ray_active = false;
-						cp_hit_valid = false;
+						cp_clear_rays();
 						cp_preview_dirty = false;
 
 						// Auto-increment instance counter for next session
@@ -4807,9 +4853,26 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 					}
 				}
 
-				// Vertical (up-down) movement: change interaction mode (edge-triggered)
+				// Vertical (up-down) movement: in the labeling modes move the tracking origin (auto-repeat while held),
+				// otherwise change interaction mode (edge-triggered)
 				int y_direction = abs(vrse.get_y()) > vertical_threshold ? (cgv::math::sign(vrse.get_y()) >= 0 ? 1 : -1) : 0;
-				if (y_direction == 0) {
+				if (is_labeling_mode(interaction_mode)) {
+					static auto last_move_time_l = std::chrono::steady_clock::now();
+					static constexpr double move_repeat_interval_l = 0.15; // seconds between auto-repeat steps
+					if (y_direction == 0) {
+						last_stick_y_direction[0] = 0;
+					}
+					else {
+						auto now = std::chrono::steady_clock::now();
+						double elapsed = std::chrono::duration<double>(now - last_move_time_l).count();
+						if (y_direction != last_stick_y_direction[0] || elapsed >= move_repeat_interval_l) {
+							move_tracking_origin(0, y_direction);
+							last_stick_y_direction[0] = y_direction;
+							last_move_time_l = now;
+						}
+					}
+				}
+				else if (y_direction == 0) {
 					last_stick_y_direction[0] = 0;
 				}
 				else if (y_direction != last_stick_y_direction[0]) {
@@ -4988,11 +5051,7 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 					double elapsed = std::chrono::duration<double>(now - last_move_time).count();
 					if (y_direction != last_stick_y_direction[1] || elapsed >= move_repeat_interval) {
 						// Use the same approach as VR_DPAD_UP/DOWN handler
-						c_pos = vr_view_ptr->get_tracking_origin();
-						p.position = ori * vec3(0.0f, 0.0f, -y_direction * 1.0f) * 0.1f + c_pos;
-						p.color = rgb(1.0, 0.0, 0.0);
-						p.radius = 0.15f;
-						vr_view_ptr->set_tracking_origin(p.position);
+						move_tracking_origin(1, y_direction);
 						last_stick_y_direction[1] = y_direction;
 						last_move_time = now;
 					}
@@ -5029,43 +5088,39 @@ void pointcloud_labeling_tool::on_throttle_threshold(const int ci, const bool lo
 
 	auto& chunked_points = point_server_ptr->ref_chunks();
 
-	// right trigger: a press on the tablet belongs to the menu until it is released
-	if (ci == 1) {
+	// the tool members (offset, shape poses) describe the hand of this trigger while it is handled, then switch back to the right hand
+	struct tool_hand_restore {
+		pointcloud_labeling_tool* tool;
+		~tool_hand_restore() { tool->set_tool_hand(1); }
+	} restore_tool_hand{ this };
+	if (hand_carries_tool(ci))
+		set_tool_hand(ci);
+
+	// trigger: a press on the tablet belongs to the menu until it is released
+	if (ci == 0 || ci == 1) {
 		if (low_high) {
-			if (tablet_focus) {
-				tablet_press();
+			if (tablet_focus[ci]) {
+				tablet_press(ci);
 				return;
 			}
-			right_trigger_tool_active = true;
+			trigger_tool_active[ci] = true;
+			if (hand_carries_tool(ci))
+				last_tool_hand = ci;
 		}
 		else {
-			if (tablet_captured) {
-				tablet_release();
+			if (tablet_captured[ci]) {
+				tablet_release(ci);
 				return;
 			}
-			right_trigger_tool_active = false;
+			trigger_tool_active[ci] = false;
 		}
 	}
 
-	// Left trigger in LABELING_3: toggle additive/subtractive CP mode on press
-	if (ci == 0 && low_high && (InteractionMode)interaction_mode == InteractionMode::LABELING_3) {
-		cp_subtractive_mode = !cp_subtractive_mode;
-		if (cp_mode_label_id != (uint32_t)-1) {
-			std::string mode_text = cp_subtractive_mode ? "Mode: DEL CP" : "Mode: ADD CP";
-			text_labels.update_label_text(cp_mode_label_id, mode_text);
-			text_labels.place_label(cp_mode_label_id,
-				vec3(-0.06, 0.0, -0.02), tool_label_ori, CS_LEFT_CONTROLLER, LA_RIGHT, tool_label_scale);
-		}
-		std::cout << "[CP] mode: " << (cp_subtractive_mode ? "DELETE" : "ADD") << std::endl;
-		update_controller_labels();
-		return;
-	}
-
-	// Right trigger press in LABELING_3: activate ray
-	if (ci == 1 && low_high && (InteractionMode)interaction_mode == InteractionMode::LABELING_3) {
+	// Trigger press in LABELING_3: activate the ray of that hand
+	if ((ci == 0 || ci == 1) && low_high && (InteractionMode)interaction_mode == InteractionMode::LABELING_3) {
 		if (cp_knn_ready.load()) {
-			cp_ray_active = true;
-			cp_hit_valid = false;
+			cp_ray_active[ci] = true;
+			cp_hit_valid[ci] = false;
 		}
 		else {
 			std::cout << "[CP] KNN tree not ready yet, please wait.\n";
@@ -5082,46 +5137,17 @@ void pointcloud_labeling_tool::on_throttle_threshold(const int ci, const bool lo
 		return;
 	}
 
-	// Left trigger in LABELING_2: toggle incrop/outcrop on press
-	if (ci == 0 && low_high && (InteractionMode)interaction_mode == InteractionMode::LABELING_2) {
-		sculpt_incrop_mode = !sculpt_incrop_mode;
-		// Update the sculpt mode indicator label
-		if (sculpt_mode_label_id != (uint32_t)-1) {
-			std::string mode_text = sculpt_incrop_mode ? "Mode: INCROP" : "Mode: OUTCROP";
-			text_labels.update_label_text(sculpt_mode_label_id, mode_text);
-			text_labels.place_label(sculpt_mode_label_id,
-				vec3(-0.06, 0.0, -0.02), tool_label_ori, CS_LEFT_CONTROLLER, LA_RIGHT, tool_label_scale);
-		}
-		std::cout << "Sculpt mode: " << (sculpt_incrop_mode ? "INCROP" : "OUTCROP") << std::endl;
-		update_controller_labels();
-		return;
-	}
-
-	// Left trigger in LABELING: toggle inpaint/outpaint on press
-	if (ci == 0 && low_high && (InteractionMode)interaction_mode == InteractionMode::LABELING) {
-		painter_outpaint_mode = !painter_outpaint_mode;
-		// Update the painter mode indicator label
-		if (painter_mode_label_id != (uint32_t)-1) {
-			std::string mode_text = painter_outpaint_mode ? "Mode: OUTPAINT" : "Mode: INPAINT";
-			text_labels.update_label_text(painter_mode_label_id, mode_text);
-			text_labels.place_label(painter_mode_label_id,
-				vec3(-0.06, 0.0, -0.02), tool_label_ori, CS_LEFT_CONTROLLER, LA_RIGHT, tool_label_scale);
-		}
-		std::cout << "Painter mode: " << (painter_outpaint_mode ? "OUTPAINT" : "INPAINT") << std::endl;
-		update_controller_labels();
-		return;
-	}
-
 	if (is_labeling_mode(interaction_mode)) {
 		if (point_editing_tool == pallete_tool::PT_SELECTION) {
-			if (ci == 1) {
+			if (ci == 0 || ci == 1) {
 				if (low_high) {
 					if (box_shaped_selection.phase() == box_selection_phase::NO_POINT_CONFIRMED) {
+						box_owner_hand = ci;
 						box_shaped_selection.phase() = box_selection_phase::FIRST_POINT_CONFIRMED;
 						box_shaped_selection.update_orientation(true);
 						box_shaped_selection.point(0) = cgv::math::pose_position(controller_poses[ci]) + shape_offset(0.f);
 
-						box_shaped_selection.orientation() = quat(mat3(3, 3, vr_view_ptr->get_current_vr_state()->controller[0].pose));
+						box_shaped_selection.orientation() = quat(mat3(3, 3, vr_view_ptr->get_current_vr_state()->controller[1 - ci].pose));
 						box_shaped_selection.update_selection();
 					}
 					else if (box_shaped_selection.phase() == box_selection_phase::SECOND_POINT_CONFIRMED && selection_touched_corner == -1) {
@@ -5131,7 +5157,7 @@ void pointcloud_labeling_tool::on_throttle_threshold(const int ci, const bool lo
 					}
 				}
 				else {
-					if (box_shaped_selection.phase() == box_selection_phase::FIRST_POINT_CONFIRMED) {
+					if (box_shaped_selection.phase() == box_selection_phase::FIRST_POINT_CONFIRMED && ci == box_owner_hand) {
 						box_shaped_selection.phase() = box_selection_phase::SECOND_POINT_CONFIRMED;
 						box_shaped_selection.update_orientation(false);
 						if (box_shaped_selection_is_constraint)
@@ -5153,9 +5179,9 @@ void pointcloud_labeling_tool::on_throttle_threshold(const int ci, const bool lo
 	// !low_high means release the trigger
 	if (!low_high) {
 		// Reset incrop/outpaint edge detection flags on trigger release
-		if (ci == 1) {
-			sculpt_incrop_triggered = false;
-			painter_outpaint_triggered = false;
+		if (ci == 0 || ci == 1) {
+			sculpt_incrop_triggered[ci] = false;
+			painter_outpaint_triggered[ci] = false;
 		}
 
 		// Strokes are not checkpointed on trigger release: the painting session is one undo step set by commit.
@@ -5185,12 +5211,12 @@ void pointcloud_labeling_tool::on_throttle_threshold(const int ci, const bool lo
 			draw_teleport_destination = false;
 		}
 
-		// LABELING_3: on right trigger release, place or delete a control point
-		if (ci == 1 && (InteractionMode)interaction_mode == InteractionMode::LABELING_3 && cp_ray_active) {
-			if (cp_hit_valid) {
+		// LABELING_3: on trigger release, place or delete a control point
+		if ((ci == 0 || ci == 1) && (InteractionMode)interaction_mode == InteractionMode::LABELING_3 && cp_ray_active[ci]) {
+			if (cp_hit_valid[ci]) {
 				// Transform hit point from world space to model (point cloud local) space
 				mat4 inv_model = cgv::math::inv(concat_mat);
-				vec4 hp4 = inv_model * cp_hit_point.lift();
+				vec4 hp4 = inv_model * cp_hit_point[ci].lift();
 				vec3 hit_model = vec3(hp4.x(), hp4.y(), hp4.z());
 
 				if (!cp_subtractive_mode) {
@@ -5235,8 +5261,8 @@ void pointcloud_labeling_tool::on_throttle_threshold(const int ci, const bool lo
 					}
 				}
 			}
-			cp_ray_active = false;
-			cp_hit_valid = false;
+			cp_ray_active[ci] = false;
+			cp_hit_valid[ci] = false;
 			if (cp_hover_index >= 0) {
 				cp_hover_index = -1;
 				cp_request_preview_update();
@@ -6018,8 +6044,7 @@ void pointcloud_labeling_tool::build_knn_graph_async() {
 	cp_knn_ready.store(false);
 	cp_control_points.clear();
 	cp_session_active = false;
-	cp_ray_active = false;
-	cp_hit_valid = false;
+	cp_clear_rays();
 	cp_preview_dirty = false;
 	cp_undo_buffer.clear();
 	// invalidate everything derived from the previous point cloud
@@ -6389,7 +6414,7 @@ void pointcloud_labeling_tool::cp_update_preview() {
 	cp_undo_buffer.clear();
 
 	// the point under a held ray takes part in the preview as a tentative control point
-	const bool has_hover = cp_ray_active && cp_hover_index >= 0 && (size_t)cp_hover_index < source_point_cloud.get_nr_points();
+	const bool has_hover = cp_any_ray_active() && cp_hover_index >= 0 && (size_t)cp_hover_index < source_point_cloud.get_nr_points();
 	if (cp_control_points.empty() && !has_hover) {
 		if (dirty_lo <= dirty_hi)
 			point_labels.upload_range(dirty_lo, dirty_hi - dirty_lo + 1);
@@ -7398,7 +7423,7 @@ void pointcloud_labeling_tool::rollback_last_operation(cgv::render::context& ctx
 	// Avoid interleaving undo with an ongoing brush stroke on the right trigger (the palette click itself is a trigger press).
 	if (!from_palette && is_labeling_mode(interaction_mode) && point_editing_tool == pallete_tool::PT_BRUSH) {
 		const vr::vr_kit_state* state_ptr = vr_view_ptr ? vr_view_ptr->get_current_vr_state() : nullptr;
-		if (state_ptr && (start_l || state_ptr->controller[1].axes[2] > 0.25f))
+		if (state_ptr && (start_l || state_ptr->controller[0].axes[2] > 0.25f || state_ptr->controller[1].axes[2] > 0.25f))
 			return;
 	}
 	// Unified chronological undo: always pop the newest entry regardless of mode
@@ -7503,8 +7528,7 @@ void pointcloud_labeling_tool::update_interaction_mode(const InteractionMode im)
 		cp_restore_labels(cp_undo_buffer);
 		cp_control_points.clear();
 		cp_session_active = false;
-		cp_ray_active = false;
-		cp_hit_valid = false;
+		cp_clear_rays();
 		cp_hover_index = -1;
 		cp_preview_dirty = false;
 		std::cout << "[CP] Session discarded on mode switch.\n";
