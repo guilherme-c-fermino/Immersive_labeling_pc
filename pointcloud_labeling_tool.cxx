@@ -648,13 +648,13 @@ bool pointcloud_labeling_tool::init(cgv::render::context& ctx)
 				"Grip [Left Ctrl]: grab point cloud\n"
 				"Both Grips: scale cloud (spread hands = bigger)\n"
 				"Trigger [Right Ctrl] at a menu: press button\n"
-				"Y button [Left Ctrl]: undo last operation\n"
+				"Y button [Left Ctrl]: undo last committed painting\n"
 				"X button [Left Ctrl]: toggle instance colors\n"
 				"Trigger [Right Ctrl]: paint label on points\n"
 				"Stick <Vertical> [Right Ctrl]: move forward/back\n"
 				"Stick <Horizontal> [Right Ctrl]: brush size (left +, right -)\n"
-				"Stick Click [Right Ctrl]: instance++\n"
-				"Stick Click [Left Ctrl]: instance--\n"
+				"Stick Click [Right Ctrl]: commit painting (instance++)\n"
+				"Stick Click [Left Ctrl]: cancel painting\n"
 				"Grip [Right Ctrl]: invert plane / grab\n"
 				"B button [Right Ctrl]: instance++\n"
 				"A button [Right Ctrl]: instance--\n",
@@ -2462,6 +2462,14 @@ void pointcloud_labeling_tool::build_palette()
 						text_labels.place_label(painter_mode_label_id, vec3(-0.06, 0.0, -0.02), tool_label_ori, CS_LEFT_CONTROLLER, LA_RIGHT, tool_label_scale);
 					}
 					update_controller_labels();
+				} else if (pos == 10) {
+					// COMMIT: confirm the painting session (mirrors right stick click in LABELING)
+					if (!painter_commit())
+						palette_click_rejected = true; // nothing to commit
+				} else if (pos == 11) {
+					// CANCEL: revert the painting session (mirrors left stick click in LABELING)
+					if (!painter_cancel())
+						palette_click_rejected = true; // nothing to cancel
 				}
 			}
 
@@ -2638,9 +2646,15 @@ void pointcloud_labeling_tool::build_palette()
 			// Common buttons for all labeling modes (rows 3-5)
 			if (pos == 4) {
 				// UNDO
-				if (cp_undo_buffer.empty() && unified_undo_stack.empty())
+				if (session_in_progress()) {
 					palette_click_rejected = true;
-				rollback_last_operation(*get_context());
+					show_session_warning();
+				}
+				else {
+					if (cp_undo_buffer.empty() && unified_undo_stack.empty())
+						palette_click_rejected = true;
+					rollback_last_operation(*get_context(), true);
+				}
 			}
 			else if (pos == 5) {
 				// SEM: switch to semantic color view
@@ -2761,7 +2775,7 @@ void pointcloud_labeling_tool::build_palette()
 			id = palette.get_shortcut_id(5);  if (palette.object_id_is_valid(id)) palette.set_object_button_image_file(id, sem_image);
 			id = palette.get_shortcut_id(6);  if (palette.object_id_is_valid(id)) palette.set_object_button_image_file(id, inst_image);
 			id = palette.get_shortcut_id(7);  if (palette.object_id_is_valid(id)) palette.set_object_button_image_file(id, plus_image);
-			id = palette.get_shortcut_id(8);  if (palette.object_id_is_valid(id)) palette.set_object_button_image_file(id, blank_image); // instance counter display
+			id = palette.get_shortcut_id(8);  if (palette.object_id_is_valid(id)) palette.set_object_uses_button_image(id, false); // instance counter display, coloured instead of iconed
 			id = palette.get_shortcut_id(9);  if (palette.object_id_is_valid(id)) palette.set_object_button_image_file(id, minus_image);
 			id = palette.get_shortcut_id(10); if (palette.object_id_is_valid(id)) palette.set_object_button_image_file(id, accept_image);
 			id = palette.get_shortcut_id(11); if (palette.object_id_is_valid(id)) palette.set_object_button_image_file(id, cancel_image);
@@ -2785,6 +2799,8 @@ void pointcloud_labeling_tool::build_palette()
 				palette.set_object_uses_button_image(eq, true);
 		}
 		refresh_dynamic_button_icons();
+		palette.set_object_label_scale(palette.get_instance_display_id(), 0.4f);
+		refresh_instance_button();
 	}
 	palette.set_function(palette_picking_func);
 
@@ -3648,15 +3664,9 @@ bool pointcloud_labeling_tool::select_interaction_mode(int mode)
 		return false;
 	if (mode == interaction_mode)
 		return true;
-	const bool block_mode =
-		((InteractionMode)interaction_mode == InteractionMode::LABELING_2 && sculpt_marker_applied) ||
-		((InteractionMode)interaction_mode == InteractionMode::LABELING_3 && cp_session_active);
-	if (block_mode) {
+	if (session_in_progress()) {
 		std::cout << "Mode change blocked: confirm or cancel active session first." << std::endl;
-		if (session_warning_label_id != (uint32_t)-1) {
-			text_labels.show_label(session_warning_label_id);
-			session_warning_hide_time = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-		}
+		show_session_warning();
 		return false;
 	}
 	interaction_mode = mode;
@@ -3762,19 +3772,17 @@ void pointcloud_labeling_tool::apply_palette_layout()
 	for (int panel = 0; panel < num_layout_panels; ++panel)
 		if (members[panel] > 0)
 			centre[panel] /= (float)members[panel];
-	// The mode menus share the frame of the labeling panel on their side, so their rows line up
-	// with the labeling rows instead of being re-centred (which would lift them to mid height).
-	centre[vrui::label_palette::panel_teleport_left] = centre[vrui::label_palette::panel_config_left] = centre[0];
-	centre[vrui::label_palette::panel_teleport_right] = centre[vrui::label_palette::panel_config_right] = centre[1];
-
-	// left side: colours and the left controller menus; right side: labeling functions and the
-	// right controller menus
-	auto is_left_panel = [](int panel) {
-		return panel == 0 || panel == vrui::label_palette::panel_teleport_left || panel == vrui::label_palette::panel_config_left;
-	};
-	auto is_right_panel = [](int panel) {
-		return panel == 1 || panel == vrui::label_palette::panel_teleport_right || panel == vrui::label_palette::panel_config_right;
-	};
+	// Colours, function buttons and the mode menus form one block that keeps the arrangement of the
+	// hand palette, so they share a single frame and their rows line up with each other.
+	{
+		const int side_members = members[0] + members[1];
+		vec3 side_centre(0.f);
+		if (side_members > 0)
+			side_centre = (centre[0] * (float)members[0] + centre[1] * (float)members[1]) / (float)side_members;
+		centre[0] = centre[1] = side_centre;
+		centre[vrui::label_palette::panel_teleport_left] = centre[vrui::label_palette::panel_config_left] = side_centre;
+		centre[vrui::label_palette::panel_teleport_right] = centre[vrui::label_palette::panel_config_right] = side_centre;
+	}
 
 	const mat3 upright = palette_upright_rotation();
 	const float angle = cgv::math::deg2rad(palette_panel_angle_deg);
@@ -3795,12 +3803,8 @@ void pointcloud_labeling_tool::apply_palette_layout()
 			continue;
 		}
 
-		// colours swing to +angle, function buttons to -angle, the toggles stay dead ahead
-		float panel_yaw = 0.f;
-		if (palette_split_panels && is_left_panel(panel))
-			panel_yaw = angle;
-		else if (palette_split_panels && is_right_panel(panel))
-			panel_yaw = -angle;
+		// the side block swings to +angle (left), the bottom menu stays dead ahead
+		const float panel_yaw = (palette_split_panels && panel != 2) ? angle : 0.f;
 		const mat3 yaw = palette_yaw_rotation(panel_yaw);
 
 		// object offset inside its upright panel, then push the panel out along its own forward
@@ -3924,8 +3928,9 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 						* cgv::math::rotate4<float>(point_server_ptr->ref_point_cloud_rotation())
 						* cgv::math::scale4(point_server_ptr->ref_point_cloud_scale(), point_server_ptr->ref_point_cloud_scale(), point_server_ptr->ref_point_cloud_scale());
 
-					vec4 center = (0.5f * (p0 + p1)).lift();
-					vec4 center_in_model_cs = inv(model_transform) * center;
+					// the cloud grows and shrinks around its own centre, not around the hands
+					vec4 center_in_model_cs = cloud_center_model.lift();
+					vec4 center = model_transform * center_in_model_cs;
 					vec4 new_center = new_model_transform * center_in_model_cs;
 					point_server_ptr->ref_point_cloud_position() += (vec3)(center - new_center);
 					if (last_measured_l0_spacing > 0.0 && last_measured_l0_spacing < std::numeric_limits<float>::infinity()) {
@@ -4128,6 +4133,10 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 							}
 						}
 						else if (point_editing_tool == pallete_tool::PT_BRUSH && check_instance_constraint()) {
+							if (!painter_session_active) {
+								painter_session_active = true;
+								painter_session_instance_map = instance_to_semantic;
+							}
 							// Register instance->semantic mapping if instance > 0 and semantic > 0
 							if (instance_counter > 0 && picked_semantic_id > 0)
 								instance_to_semantic[instance_counter] = picked_semantic_id;
@@ -4370,11 +4379,10 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 			case vr::VR_MENU:
 				if (vrke.get_controller_index() == 0) {
 					if (is_labeling_mode(interaction_mode)) {
-						// Block undo during active sculpt session — use cancel button instead
-						bool block_undo = ((InteractionMode)interaction_mode == InteractionMode::LABELING_2 && sculpt_marker_applied)
-							|| ((InteractionMode)interaction_mode == InteractionMode::LABELING_3 && cp_session_active);
-						if (block_undo) {
-							std::cout << "[Labeling] Undo blocked during active session. Use left stick click to cancel." << std::endl;
+						// Block undo during an active session, commit or cancel it first
+						if (session_in_progress()) {
+							std::cout << "[Labeling] Undo blocked during active session. Commit or cancel it first." << std::endl;
+							show_session_warning();
 						}
 						else {
 							rollback_last_operation(*get_context());
@@ -4510,15 +4518,13 @@ bool pointcloud_labeling_tool::handle(cgv::gui::event & e)
 					std::cout << "[SP] All set points cleared." << std::endl;
 					refresh_teleport_sp_label();
 				}
-				// Right stick click in LABELING (painter): confirm
+				// Right stick click in LABELING (painter): commit the painting session
 				if (vrke.get_controller_index() == 1 && (InteractionMode)interaction_mode == InteractionMode::LABELING) {
-					instance_counter++;
-					recompute_instance_label();
-					std::cout << "Instance counter: " << instance_counter << std::endl;
+					painter_commit();
 				}
-				// Left stick click in LABELING (painter): cancel
+				// Left stick click in LABELING (painter): cancel the painting session
 				if (vrke.get_controller_index() == 0 && (InteractionMode)interaction_mode == InteractionMode::LABELING) {
-					rollback_last_operation(*get_context());
+					painter_cancel();
 				}
 				// Left stick click: cancel sculpt in LABELING_2
 				if (vrke.get_controller_index() == 0 && (InteractionMode)interaction_mode == InteractionMode::LABELING_2) {
@@ -5147,14 +5153,7 @@ void pointcloud_labeling_tool::on_throttle_threshold(const int ci, const bool lo
 			painter_outpaint_triggered = false;
 		}
 
-		// add rollback operation on releasing the trigger (never in LABELING_2/LABELING_3 — checkpoints are managed by confirm/cancel)
-		if (point_cloud_interaction_settings.enable_history
-			&& (InteractionMode)interaction_mode != InteractionMode::LABELING_2
-			&& (InteractionMode)interaction_mode != InteractionMode::LABELING_3) {
-			history_ptr->add_rollback_operation();
-			UndoEntry _he; _he.is_cp = false;
-			unified_undo_stack.push_back(std::move(_he));
-		}
+		// Strokes are not checkpointed on trigger release: the painting session is one undo step set by commit.
 		
 		if (ci == 1 && (InteractionMode)interaction_mode == InteractionMode::TELEPORT) {
 			if (!is_rotating_moving) {
@@ -5669,6 +5668,7 @@ void pointcloud_labeling_tool::recompute_instance_label() {
 			if (palette.object_id_is_valid(disp_id))
 				palette.set_label_text(disp_id, std::to_string(instance_counter));
 		}
+		refresh_instance_button();
 		cp_sync_session_label();
 		return;
 	}
@@ -5689,8 +5689,83 @@ void pointcloud_labeling_tool::recompute_instance_label() {
 		if (palette.object_id_is_valid(disp_id))
 			palette.set_label_text(disp_id, std::to_string(instance_counter));
 	}
+	refresh_instance_button();
 	// keep a running control point session on the freshly computed label
 	cp_sync_session_label();
+}
+
+void pointcloud_labeling_tool::refresh_instance_button()
+{
+	const int id = palette.get_instance_display_id();
+	if (!palette.object_id_is_valid(id))
+		return;
+	// same colour as the instance view of clod_point_labels.glvs: golden ratio hue of the instance id
+	rgba color(0.7f, 0.7f, 0.7f, 1.0f);
+	const int instance_id = (instance_multiplier > 0) ? (instance_counter % instance_multiplier) : 0;
+	if (instance_id > 0) {
+		const float hue = std::fmod((float)instance_id * 0.618033988f, 1.0f);
+		const float saturation = 0.8f, value = 0.9f;
+		const float offsets[3] = { 0.f, 4.f, 2.f };
+		float channel[3];
+		for (int c = 0; c < 3; ++c) {
+			const float k = std::fmod(hue * 6.f + offsets[c], 6.f);
+			const float t = std::min(std::max(std::abs(k - 3.f) - 1.f, 0.f), 1.f);
+			channel[c] = value * (1.f - saturation + saturation * t);
+		}
+		color = rgba(channel[0], channel[1], channel[2], 1.0f);
+	}
+	if (palette.object_color(id) == color)
+		return;
+	palette.object_color(id) = color;
+	palette.set_object_label_color(id, color);
+	palette.set_palette_changed();
+}
+
+bool pointcloud_labeling_tool::session_in_progress() const
+{
+	switch ((InteractionMode)interaction_mode) {
+	case InteractionMode::LABELING:   return painter_session_active;
+	case InteractionMode::LABELING_2: return sculpt_marker_applied;
+	case InteractionMode::LABELING_3: return cp_session_active;
+	default: return false;
+	}
+}
+
+void pointcloud_labeling_tool::show_session_warning()
+{
+	if (session_warning_label_id == (uint32_t)-1)
+		return;
+	text_labels.show_label(session_warning_label_id);
+	session_warning_hide_time = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+}
+
+bool pointcloud_labeling_tool::painter_commit()
+{
+	if (!painter_session_active)
+		return false;
+	if (point_cloud_interaction_settings.enable_history) {
+		history_ptr->add_rollback_operation();
+		UndoEntry entry; entry.is_cp = false;
+		unified_undo_stack.push_back(std::move(entry));
+	}
+	painter_session_active = false;
+	instance_counter++;
+	recompute_instance_label();
+	std::cout << "Painting committed. Instance counter -> " << instance_counter << std::endl;
+	return true;
+}
+
+bool pointcloud_labeling_tool::painter_cancel()
+{
+	if (!painter_session_active)
+		return false;
+	// no checkpoint was set during the session, so this reverts every stroke of it
+	if (point_cloud_interaction_settings.enable_history)
+		history_ptr->rollback_last_operation(*get_context());
+	instance_to_semantic = painter_session_instance_map;
+	painter_session_active = false;
+	std::cout << "Painting cancelled: strokes reverted." << std::endl;
+	return true;
 }
 
 bool pointcloud_labeling_tool::check_instance_constraint() const {
@@ -5913,6 +5988,19 @@ void pointcloud_labeling_tool::prepare_point_cloud() noexcept
 	auto& chunked_points = point_server_ptr->ref_chunks();
 	label_attribute_id = chunked_points.find_attribute_id_by_name("label");
 	normal_attribute_id = chunked_points.find_attribute_id_by_name("normal");
+	// pivot of the two handed scaling
+	cloud_center_model = vec3(0.f);
+	if (source_point_cloud.get_nr_points() > 0) {
+		vec3 lo(std::numeric_limits<float>::infinity()), hi(-std::numeric_limits<float>::infinity());
+		for (size_t i = 0; i < source_point_cloud.get_nr_points(); ++i) {
+			const vec3& p = source_point_cloud.pnt(i);
+			for (int c = 0; c < 3; ++c) {
+				lo[c] = std::min(lo[c], p[c]);
+				hi[c] = std::max(hi[c], p[c]);
+			}
+		}
+		cloud_center_model = 0.5f * (lo + hi);
+	}
 	// Build KNN tree for LABELING_3 control-point annotation
 	build_knn_graph_async();
 }
@@ -6330,20 +6418,23 @@ void pointcloud_labeling_tool::cp_update_preview() {
 ///
 void pointcloud_labeling_tool::on_point_cloud_fit_table()
 {
+	if (source_point_cloud.get_nr_points() == 0)
+		return;
 	auto& chunked_points = point_server_ptr->ref_chunks();
 
 	chunked_points.download_buffers();
 	
-	rgb color(1.0, 0.0, 0.0);
-	//find weighted center
-	vec3 centroid(0.f), pmin(std::numeric_limits<float>::infinity()), pmax(-std::numeric_limits<float>::infinity());
+	vec3 pmin(std::numeric_limits<float>::infinity()), pmax(-std::numeric_limits<float>::infinity());
+	double centroid_sum[3] = { 0.0, 0.0, 0.0 };
 	dmat4 model_transform = point_server_ptr->get_point_cloud_model_transform();
 	float scale = 1.f;
 
 	//todo may use points stored in point_cloud_server for centroid computation, source_pc may be out of sync
 	for (int i = 0; i < source_point_cloud.get_nr_points(); ++i) {
 		vec3 pnt = model_transform * dvec4(source_point_cloud.pnt(i).lift());
-		centroid += pnt;
+		centroid_sum[0] += pnt.x();
+		centroid_sum[1] += pnt.y();
+		centroid_sum[2] += pnt.z();
 		pmin.x() = std::min(pnt.x(), pmin.x());
 		pmin.y() = std::min(pnt.y(), pmin.y());
 		pmin.z() = std::min(pnt.z(), pmin.z());
@@ -6351,7 +6442,9 @@ void pointcloud_labeling_tool::on_point_cloud_fit_table()
 		pmax.y() = std::max(pnt.y(), pmax.y());
 		pmax.z() = std::max(pnt.z(), pmax.z());
 	}
-	centroid /= source_point_cloud.get_nr_points();
+	// summed in double: a float sum over millions of points drifts away from the real centre
+	const double inv_count = 1.0 / (double)source_point_cloud.get_nr_points();
+	vec3 centroid((float)(centroid_sum[0] * inv_count), (float)(centroid_sum[1] * inv_count), (float)(centroid_sum[2] * inv_count));
 	vec3 ext = (pmax - pmin);
 
 	scale = (1.0 / static_cast<double>(*std::max_element(ext.begin(), ext.end())));
@@ -6889,6 +6982,7 @@ void pointcloud_labeling_tool::on_clear_point_cloud_cb()
 {
 	source_point_cloud.clear();
 	history_ptr->remove_all();
+	painter_session_active = false;
 	label_attribute_id = -1;
 	normal_attribute_id = -1;
 	prepare_point_cloud();
@@ -7295,9 +7389,9 @@ void pointcloud_labeling_tool::on_load_clipboard_point_cloud()
 }
 
 ///
-void pointcloud_labeling_tool::rollback_last_operation(cgv::render::context& ctx) {
-	// Avoid interleaving undo with an ongoing brush stroke on the right trigger.
-	if (is_labeling_mode(interaction_mode) && point_editing_tool == pallete_tool::PT_BRUSH) {
+void pointcloud_labeling_tool::rollback_last_operation(cgv::render::context& ctx, bool from_palette) {
+	// Avoid interleaving undo with an ongoing brush stroke on the right trigger (the palette click itself is a trigger press).
+	if (!from_palette && is_labeling_mode(interaction_mode) && point_editing_tool == pallete_tool::PT_BRUSH) {
 		const vr::vr_kit_state* state_ptr = vr_view_ptr ? vr_view_ptr->get_current_vr_state() : nullptr;
 		if (state_ptr && (start_l || state_ptr->controller[1].axes[2] > 0.25f))
 			return;
@@ -7514,21 +7608,17 @@ void pointcloud_labeling_tool::update_interaction_mode(const InteractionMode im)
 			}
 			refresh_dynamic_button_icons();
 		}
-		// Row 6 (positions 10-11): hidden in paint, COMMIT/CANCEL in sculpt and CP
+		// Row 6 (positions 10-11): COMMIT/CANCEL in every labeling mode
 		{
-			const bool show_row6 = !in_paint;
-			const bool row6_active = (in_sculpt || in_cp);
+			const bool row6_active = (in_paint || in_sculpt || in_cp);
 			const char* r6_labels[2] = { row6_active ? "COMMIT" : "", row6_active ? "CANCEL" : "" };
 			for (int i = 0; i < 2; ++i) {
 				int id = palette.get_shortcut_id(10 + i);
-				palette.set_object_visibility(id, show_row6);
-				if (!show_row6) {
-					palette.hide_object_label(id); // prevent empty-string baseline from showing in paint mode
-				} else if (row6_active && palette.object_id_is_valid(id)) {
+				palette.set_object_visibility(id, true);
+				if (row6_active && palette.object_id_is_valid(id))
 					palette.set_label_text(id, r6_labels[i]); // set_label_text also calls show_label
-				} else {
-					palette.hide_object_label(id); // visible but no active label (other labeling modes)
-				}
+				else
+					palette.hide_object_label(id);
 			}
 		}
 		// CONFIG right menu, first row: the +/- pair follows the active tool like the right stick
@@ -7879,8 +7969,8 @@ void pointcloud_labeling_tool::create_gui()
 			"enums='head on=0;right hand=1;left hand=2;floating in view=3'");
 		add_member_control(this, "distance", palette_head_distance, "value_slider", "min=0.3;max=1.5;step=0.01;ticks=true");
 		add_member_control(this, "height offset", palette_head_height, "value_slider", "min=-0.6;max=0.4;step=0.01;ticks=true");
-		add_member_control(this, "split panels", palette_split_panels, "check",
-			"tooltip='colours to one side of the forward direction, function buttons to the other'");
+		add_member_control(this, "panels to the left", palette_split_panels, "check",
+			"tooltip='colour, function and mode menus as one block to the left of the forward direction'");
 		add_member_control(this, "panel angle", palette_panel_angle_deg, "value_slider", "min=0;max=90;step=1;ticks=true");
 		add_member_control(this, "toggle panel drop", palette_toggle_drop, "value_slider", "min=-0.8;max=0.0;step=0.01;ticks=true",
 			"tooltip='how far below the side panels the two toggle buttons sit'");

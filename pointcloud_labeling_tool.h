@@ -328,7 +328,7 @@ protected:
 	void push_points(cgv::render::context& ctx, const selection_shape& shape);
 
 	// revert last labeling
-	void rollback_last_operation(cgv::render::context& ctx);
+	void rollback_last_operation(cgv::render::context& ctx, bool from_palette = false);
 
 	// copies data from opengl buffers to main memory
 	void sync_data(int flags= point_attributes::PA_ALL);
@@ -903,6 +903,22 @@ private:
 	bool painter_outpaint_mode = false;  ///< false = inpaint (label inside brush), true = outpaint (label outside brush)
 	bool painter_outpaint_triggered = false; ///< edge-detection flag for outpaint single-press
 	uint32_t painter_mode_label_id = (uint32_t)-1; ///< text label showing INPAINT/OUTPAINT state
+	/// true from the first stroke until the strokes are committed or cancelled
+	bool painter_session_active = false;
+	/// instance_to_semantic as it was when the painting session started, restored on cancel
+	std::unordered_map<int, int> painter_session_instance_map;
+	/// confirm the painting session as one undo step and advance the instance; false if there is none
+	bool painter_commit();
+	/// revert every stroke of the painting session; false if there is none
+	bool painter_cancel();
+	/// a sculpt, painting or control point session blocks mode changes and undo
+	bool session_in_progress() const;
+	/// show the "finish or cancel the session" pop-up
+	void show_session_warning();
+	/// colour the instance display button like the instance view colours the current instance
+	void refresh_instance_button();
+	/// centre of the point cloud in its own coordinates, the pivot of the two handed scaling
+	vec3 cloud_center_model = vec3(0.f);
 
 	// --- LABELING_3 control point annotation (Monica et al. 2026) ---
 	struct ControlPoint {

@@ -58,6 +58,7 @@ namespace vrui {
 		palette_object_scales.push_back(cgv::vec2(1.0f));
 		palette_object_pickable.push_back(true);
 		palette_text_label_ids.push_back(-1);
+		palette_object_label_scales.push_back(0.2f);
 		switch (pog) {
 		case POG_TOP_TOOLBAR:
 			positions_in_group.push_back(top_toolbar_object_group.size());
@@ -507,7 +508,7 @@ namespace vrui {
 
 		//original = 0.05
 		static double constexpr step_width = 0.10;
-		static constexpr float label_scale = 0.2f;
+		const float label_scale = obj_ix < palette_object_label_scales.size() ? palette_object_label_scales[obj_ix] : 0.2f;
 
 		const cgv::quat& extra_rotation = palette_object_rotations[obj_ix];
 
@@ -548,6 +549,25 @@ namespace vrui {
 		place_object_label(obj_ix);
 		// never unconditionally show: the object or its whole panel may be hidden
 		refresh_object_label_visibility((int)obj_ix);
+	}
+
+	void palette::set_object_label_scale(int id, float scale)
+	{
+		if (id < 0 || id >= (int)palette_object_label_scales.size())
+			return;
+		palette_object_label_scales[id] = scale;
+		place_object_label(id);
+	}
+
+	void palette::set_object_label_color(int id, const cgv::rgba& color)
+	{
+		if (id < 0 || id >= (int)palette_text_label_ids.size() || palette_text_label_ids[id] < 0)
+			return;
+		const int li = palette_text_label_ids[id];
+		const std::string text = palette_text_labels.get_label_text(li);
+		palette_text_labels.set_label(li, text, color);
+		place_object_label(id);
+		refresh_object_label_visibility(id);
 	}
 
 	const std::string& palette::get_label_text(unsigned obj_ix)

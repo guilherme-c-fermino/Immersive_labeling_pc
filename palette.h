@@ -82,6 +82,8 @@ namespace vrui {
 		std::vector<cgv::vec2> palette_object_scales;
 		std::vector<bool> palette_object_pickable;
 		std::vector<int> palette_text_label_ids; //map containing text label ids for text attached to palette objects, -1 means no label is assigned
+		/// size factor of the text label of each object
+		std::vector<float> palette_object_label_scales;
 		vr_labels palette_text_labels;
 		// How the text labels of palette objects are anchored. This has to match the pose handed
 		// to render_palette(): a palette floating in front of the head needs its labels in the head
@@ -233,6 +235,10 @@ namespace vrui {
 		void set_label_text(unsigned int obj_ix, std::string txt);
 		
 		const std::string& get_label_text(unsigned obj_ix);
+		/// size factor of the text label of an object (default 0.2)
+		void set_object_label_scale(int id, float scale);
+		/// background colour of the text label of an object; the object needs a label already
+		void set_object_label_color(int id, const cgv::rgba& color);
 
 		/// local position of a palette object; returns a zero vector for invalid ids
 		const cgv::vec3& object_position(const int id) const;
