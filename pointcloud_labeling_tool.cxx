@@ -1796,7 +1796,12 @@ void pointcloud_labeling_tool::draw(cgv::render::context & ctx)
 	{
 		//render_candidate_modes(ctx,);
 	}
-	render_a_handhold_arrow(ctx, rgb(0.4), 0.1f);
+	rgb arrow_color(0.4f);
+	if (is_labeling_mode(interaction_mode) && palette.object_id_is_valid(picked_sphere_index)) {
+		const rgba& lc = palette.object_color(picked_sphere_index);
+		arrow_color = rgb(lc.R(), lc.G(), lc.B());
+	}
+	render_a_handhold_arrow(ctx, arrow_color, 0.1f);
 	// near a menu only the pointer arrow and the cursor disc remain
 	const bool hide_tool = tablet_blocks_tool();
 
@@ -2182,7 +2187,7 @@ void pointcloud_labeling_tool::render_a_handhold_arrow(cgv::render::context& ctx
 	cgv::render::arrow_renderer& a_renderer = ref_arrow_renderer(ctx);
 	a_renderer.set_render_style(ars);
 	a_renderer.set_position_array(ctx, &cgv::math::pose_position(controller_poses[1]), 1);
-	a_renderer.set_color_array(ctx, &rgb(0.4), 1);
+	a_renderer.set_color_array(ctx, &c, 1);
 	a_renderer.set_direction_array(ctx, &curr_offset_rhand, 1);
 	a_renderer.render(ctx, 0, 1);
 	ars.length_scale = previous_scale;
